@@ -204,6 +204,12 @@ def export_standalone_repo(out_dir: str | Path) -> Dict[str, Any]:
                 wf_txt = wf_txt.replace("research/win98-dvd-fix/ntmini/janus_aot/tests/", "tests/")
                 wf_dst.write_text(wf_txt, encoding="utf-8")
                 exported_files.append(".github/workflows/janus-aot.yml")
+            ghcr_src = p / "github-actions-publish-ghcr.yml"
+            if ghcr_src.is_file():
+                ghcr_dst = dest / ".github" / "workflows" / "publish-ghcr.yml"
+                ghcr_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ghcr_src, ghcr_dst)
+                exported_files.append(".github/workflows/publish-ghcr.yml")
 
     gitignore_txt = (
         "__pycache__/\n"
@@ -241,8 +247,11 @@ def export_standalone_repo(out_dir: str | Path) -> Dict[str, Any]:
             "cd janus-aot\n"
             "python3 -m pip install -e \".[dev]\"\n"
             "```\n\n"
-            "Or install the prebuilt wheel from [GitHub Releases](https://github.com/NellInc/janus-aot/releases/latest) "
-            "or build the self-contained Alpine Linux Docker image (`docker build -t janus-aot .`).\n\n"
+            "Or install the prebuilt wheel directly from [GitHub Releases](https://github.com/NellInc/janus-aot/releases/latest) "
+            "or run the multi-arch container image (`linux/amd64` + `linux/arm64`) from GHCR:\n\n"
+            "```bash\n"
+            "docker run --rm ghcr.io/nellinc/janus-aot:0.44.0 test-run unix_v7_pdp11_aout\n"
+            "```\n\n"
             "## Quick start: One-Click Universal Converter & Live WASM Sandbox\n\n"
             "Launch the zero-dependency local Web UI (pure Python stdlib `http.server` + single-file HTML/CSS/JS, "
             "featuring live WebAssembly test-run execution, side-by-side original disassembly vs lifted C, "

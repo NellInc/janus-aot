@@ -19,7 +19,11 @@ cd janus-aot
 python3 -m pip install -e ".[dev]"
 ```
 
-Or install the prebuilt wheel from [GitHub Releases](https://github.com/NellInc/janus-aot/releases/latest) or build the self-contained Alpine Linux Docker image (`docker build -t janus-aot .`).
+Or install the prebuilt wheel directly from [GitHub Releases](https://github.com/NellInc/janus-aot/releases/latest) or run the multi-arch container image (`linux/amd64` + `linux/arm64`) from GHCR:
+
+```bash
+docker run --rm ghcr.io/nellinc/janus-aot:0.44.0 test-run unix_v7_pdp11_aout
+```
 
 ## Quick start: One-Click Universal Converter & Live WASM Sandbox
 
