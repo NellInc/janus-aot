@@ -218,6 +218,78 @@ def export_standalone_repo(out_dir: str | Path) -> Dict[str, Any]:
     (dest / ".gitignore").write_text(gitignore_txt, encoding="utf-8")
     exported_files.append(".gitignore")
 
+    # Normalize monorepo paths to clean standalone repo layout in exported docs & fast smoke test
+    readme_p = dest / "README.md"
+    if readme_p.is_file():
+        r_txt = readme_p.read_text(encoding="utf-8")
+        old_qs = (
+            "## Quick start: One-Click Universal Converter & Live WASM Sandbox\n\n"
+            "Launch the zero-dependency local Web UI (pure Python stdlib `http.server` + single-file HTML/CSS/JS, "
+            "featuring live WebAssembly test-run execution, side-by-side original disassembly vs lifted C, "
+            "one-click multi-OS batch `.zip` export, and target-ready DKMS / Windows `.inf` / FreeBSD `bsd.kmod.mk` "
+            "install packages):\n\n"
+            "```bash\n"
+            "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=research/win98-dvd-fix/ntmini \\\n"
+            "  python3.14 -B -m janus_aot.cli ui --host 127.0.0.1 --port 8765 --open\n"
+            "```"
+        )
+        new_qs = (
+            "## Installation\n\n"
+            "Install locally from source (Python 3.11+, zero Apple Rosetta 2 dependency):\n\n"
+            "```bash\n"
+            "git clone https://github.com/NellInc/janus-aot.git\n"
+            "cd janus-aot\n"
+            "python3 -m pip install -e \".[dev]\"\n"
+            "```\n\n"
+            "Or install the prebuilt wheel from [GitHub Releases](https://github.com/NellInc/janus-aot/releases/latest) "
+            "or build the self-contained Alpine Linux Docker image (`docker build -t janus-aot .`).\n\n"
+            "## Quick start: One-Click Universal Converter & Live WASM Sandbox\n\n"
+            "Launch the zero-dependency local Web UI (pure Python stdlib `http.server` + single-file HTML/CSS/JS, "
+            "featuring live WebAssembly test-run execution, side-by-side original disassembly vs lifted C, "
+            "one-click multi-OS batch `.zip` export, and target-ready DKMS / Windows `.inf` / FreeBSD `bsd.kmod.mk` "
+            "install packages):\n\n"
+            "```bash\n"
+            "janus-aot ui --host 127.0.0.1 --port 8765 --open\n"
+            "```"
+        )
+        if old_qs in r_txt:
+            r_txt = r_txt.replace(old_qs, new_qs, 1)
+        r_txt = r_txt.replace("python3.14 -m janus_aot.cli", "janus-aot")
+        r_txt = r_txt.replace("PYTHONPATH=research/win98-dvd-fix/ntmini ", "")
+        readme_p.write_text(r_txt, encoding="utf-8")
+
+    contrib_p = dest / "CONTRIBUTING.md"
+    if contrib_p.is_file():
+        c_txt = contrib_p.read_text(encoding="utf-8")
+        c_txt = c_txt.replace('"research/win98-dvd-fix/ntmini/janus_aot[dev]"', '".[dev]"')
+        c_txt = c_txt.replace(
+            "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=research/win98-dvd-fix/ntmini \\\n  ",
+            "",
+        )
+        c_txt = c_txt.replace("research/win98-dvd-fix/ntmini/janus_aot/tests/", "tests/")
+        contrib_p.write_text(c_txt, encoding="utf-8")
+
+    tr_p = dest / "TECHNICAL_REPORT.md"
+    if tr_p.is_file():
+        t_txt = tr_p.read_text(encoding="utf-8")
+        t_txt = t_txt.replace(
+            "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=research/win98-dvd-fix/ntmini \\\n  ",
+            "",
+        )
+        t_txt = t_txt.replace("research/win98-dvd-fix/ntmini/janus_aot/tests/", "tests/")
+        t_txt = t_txt.replace("python3.14 -B -m janus_aot.cli", "janus-aot")
+        t_txt = t_txt.replace("python3.14 -B -m pytest", "python3 -B -m pytest")
+        tr_p.write_text(t_txt, encoding="utf-8")
+
+    tfs_p = dest / "tests" / "test_fast_smoke.py"
+    if tfs_p.is_file():
+        f_txt = tfs_p.read_text(encoding="utf-8")
+        f_txt = f_txt.replace(
+            "research/win98-dvd-fix/ntmini/janus_aot/tests/test_fast_smoke.py",
+            "tests/test_fast_smoke.py",
+        )
+        tfs_p.write_text(f_txt, encoding="utf-8")
+
     required = ("LICENSE", "SECURITY.md", "CONTRIBUTING.md", "Dockerfile", "pyproject.toml", "README.md", ".github/workflows/janus-aot.yml")
     missing_req = [r for r in required if not (dest / r).is_file()]
     return {
