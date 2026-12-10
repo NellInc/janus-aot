@@ -1,0 +1,94 @@
+# JANUS-AOT Standalone Zero-Python Single-File Binaries (macOS ARM64, Linux x86-64, Windows x64)
+name: Build Standalone Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing GitHub Release tag to attach binaries to (e.g. v0.45.0)"
+        required: true
+        default: "v0.45.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-binary:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            asset: janus-aot-macos-arm64
+            ext: ""
+          - os: ubuntu-24.04
+            asset: janus-aot-linux-x86_64
+            ext: ""
+          - os: windows-2022
+            asset: janus-aot-windows-x86_64
+            ext: ".exe"
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      JANUS_NO_ROSETTA: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install JANUS-AOT and PyInstaller
+        run: |
+          python -m pip install --upgrade pip "setuptools>=77.0" pyinstaller
+          python -m pip install --no-build-isolation .
+      - name: Build single-file executable
+        shell: bash
+        run: |
+          cat > _entry.py <<'PY'
+          import sys
+          from janus_aot.cli import main
+          raise SystemExit(main())
+          PY
+          pyinstaller --onefile --clean --noconfirm \
+            --name "${{ matrix.asset }}" \
+            --collect-all capstone \
+            --collect-all pefile \
+            --collect-submodules janus_aot \
+            --collect-data janus_aot \
+            _entry.py
+      - name: Smoke-test standalone executable (zero Python runtime required)
+        shell: bash
+        run: |
+          BIN="dist/${{ matrix.asset }}${{ matrix.ext }}"
+          "$BIN" --help | grep -q "JANUS-AOT"
+          "$BIN" catalog | python -c 'import json, sys; d=json.load(sys.stdin); assert len(d["targets"])>=144 and len(d["builtins"])>=94; print("OK:", len(d["targets"]), "targets,", len(d["builtins"]), "builtins")'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}${{ matrix.ext }}
+
+  publish-assets:
+    needs: build-binary
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-bins
+          merge-multiple: true
+      - name: Compute SHA256SUMS-binaries.txt and upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          cd all-bins
+          chmod +x janus-aot-macos-arm64 janus-aot-linux-x86_64
+          sha256sum janus-aot-macos-arm64 janus-aot-linux-x86_64 janus-aot-windows-x86_64.exe > SHA256SUMS-binaries.txt
+          cat SHA256SUMS-binaries.txt
+          gh release upload "$TAG" \
+            janus-aot-macos-arm64 \
+            janus-aot-linux-x86_64 \
+            janus-aot-windows-x86_64.exe \
+            SHA256SUMS-binaries.txt \
+            --repo "${{ github.repository }}" --clobber

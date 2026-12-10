@@ -1,4 +1,4 @@
-# JANUS-AOT Technical Report (v0.44.0)
+# JANUS-AOT Technical Report (v0.45.0)
 
 Clean-room Apache-2.0 universal ahead-of-time (AOT) kernel driver, plugin, and firmware binary lifter, auto-hardener, host-side protocol interposer, and cross-OS recompiler. 100% independent of Apple Rosetta 2 (`JANUS_NO_ROSETTA=1`).
 
@@ -120,6 +120,11 @@ JANUS-AOT separates binary rescue into four auditable, fail-closed stages:
 - **Pass 47B (Wild 32-Bit Alpine Linux `i386` ELF32->64-Bit ARM64 ELF64 & Full-CRT Win32 `x86` PE32 Rescue, `elf32_userland_recompiler.py`, `heavyweight_and_32bit_rescue.py`, `formats.py`, `lift_x86.py`, `win_userland_recompiler.py`):**
   - Added ELF32 `i386` PIE rebasing, `SHT_REL`/`SHT_RELR`, `.eh_frame_hdr` FDE seeding, x87 FPU + SSE2 lowering and ELF32 PIC switch-table recovery (`lift_x86.py`), and `elf32_userland_recompiler.py` (32-to-64 arena, 32-bit `FILE*` handles, musl 1.2 `time64` `struct stat`, `setjmp`/`longjmp`, POSIX regex, `--harden`, wired into `recomp-userland`).
   - Verified **`5/5` real unmodified 32-bit Alpine Linux `3.21` `linux/386` ELF32 binaries (`39,309` lifted x86-32 insns, `0` unsupported, all 5 `--harden` -> 64-bit Linux `AArch64` ELF64 `e_machine=183`, byte-exact vs `linux/386` reference):** `xxd` (`2,325` insns + mutation control), `dos2unix` (`6,351` insns), `cmp` (`4,712` insns), `ed` (`8,428` insns), and `bzip2` (`17,493` insns, live compress+decompress round-trip + 1-byte stream tamper control), plus full-CRT Win32 `x86` PE32 (`i686-w64-mingw32-gcc -O2 -s`, `385` blocks, `1,180` insns, `44` real `KERNEL32.dll` + UCRT imports, `--harden`, bit-exact on Apple Silicon ARM64 + recompiled constant mutation control `0x5A5A -> 0x5B5A`).
+- **Pass 48 (140,675-Insn Wild `libzstd 1.6.0` Compression Engine, Cross-ISA SDL2 Graphics/PCM Audio Rescue & Zero-Python Distribution, `heavyweight_codec_and_sdl2_rescue.py`, `lift_x64.py`, `userland_recompiler.py`, `userland_lib_and_linux_rescue.py`, `ci/github-actions-build-binaries.yml`, `ci/github-actions-publish-pypi.yml`):**
+  - Extended `lift_x64.py` with BMI2 (`shlx`/`shrx`/`sarx`/`bzhi`/`rorx`), SSE2/SSE4.1 packed word/byte/blend ops (`punpcklbw`/`punpckhbw`/`punpcklwd`/`punpckhwd`, `psllw`/`psrlw`/`psraw`, `packuswb`/`packsswb`/`packusdw`/`packssdw`, `pmullw`/`pmulhw`/`pmulhuw`, `pmovmskb`, `shufpd`, `pshuflw`/`pshufhw`, `pmuludq`, `blendvps`/`blendvpd`/`pblendvb`/`blendps`/`blendpd`), and `cpuid`, plus `qsort_r`, `ZSTD_trace_*` weak hooks, and a clean-room headless SDL2 software-framebuffer + PCM audio bridge (`SDL_Init`..`SDL_Quit` with deterministic FNV-1a verification and `JANUS_SDL_DUMP_PPM`) in `userland_recompiler.py`.
+  - Verified unmodified upstream Alpine Linux `v3.21` **`libzstd.so.1.6.0`** (`669,376 B`, SHA-256 `a1475a963dd696221cf0d76e1d424d754fa2601299480ebd34d716aaa35a067e`, `27,307` blocks, **`140,675` x86-64 insns**, `0` unsupported, `186` exported symbols, new single-binary x86-64 scale record) recompiled under `recomp-lib --to macos_arm64 --harden --sharded` and executed live on Apple Silicon ARM64 (`JANUS_NO_ROSETTA=1`): `ZSTD_versionNumber() == 10600`, bit-exact level-3 & level-6 compress/decompress round-trips (`3,456 B -> 116 B -> 3,456 B`), 1-byte frame-header & mid-stream tamper controls caught, and 1-byte plaintext mutation control caught.
+  - Verified a compiled `x86_64` Mach-O SDL2 plasma + PCM audio synth demo (`57` blocks, `239` auto-vectorized SSE4.1/SSE2 insns, `0` unsupported, `--harden`) executing live on Apple Silicon ARM64 matching native ARM64 C **bit-exact** across all 6 rendered frames (`fb_fnv=17b1422124ea0125`, `9,229 B` valid `P6` PPM output) and `3,072 B` PCM audio (`audio_fnv=22ab9e0082d5b325`), with a 1-byte color-seed mutation control caught.
+  - Added 3-OS standalone zero-Python PyInstaller binary CI (`build-binaries.yml`: macOS ARM64, Linux x86-64, Windows x64 + `SHA256SUMS-binaries.txt`), OIDC PyPI Trusted Publishing CI (`publish-pypi.yml`), and Homebrew tap support (`brew install nellinc/tap/janus-aot`).
 
 ### 4.8 Companion In-Place Windows Live Kernel Crossings (`JANUS_ENDSTATE_MATRIX.md`, 2026-12-08 and 2026-12-09)
 
@@ -179,10 +184,11 @@ janus-aot verify-reversible --which wild_linux_signals
 janus-aot export-standalone --out-dir /tmp/janus_aot_standalone
 janus-aot verify-reversible --which docker_release
 
-# Passes 47 & 47B (91.3K-insn liblua 5.4 + libjq 1.8, 5/5 wild Alpine i386 ELF32->ARM64, full-CRT MinGW UCRT Win64/Win32 PE)
+# Passes 47, 47B & 48 (140.7K-insn libzstd 1.6.0, 91.3K-insn liblua 5.4 + libjq 1.8, cross-ISA SDL2 graphics/audio, 5/5 wild Alpine i386 ELF32->ARM64, full-CRT MinGW UCRT Win64/Win32 PE)
 janus-aot verify-reversible --which heavyweight_win64
 janus-aot verify-reversible --which wild_32bit
+janus-aot verify-reversible --which codec_sdl2
 
-# Full whole-project verification gate (101 tests)
+# Full whole-project verification gate (102 tests)
 python3 -B -m pytest -p no:cacheprovider -v tests/
 ```

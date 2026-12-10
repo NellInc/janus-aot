@@ -257,6 +257,7 @@ static void janus_u_port_out(janus_x64_bus_t *bus, uint16_t port, uint32_t val, 
 static _Thread_local janus_x64_bus_t *g_janus_cb_bus = NULL;
 static void (*g_janus_cb_on_import)(janus_x64_cpu_t *, uint32_t) = NULL;
 static _Thread_local uint64_t g_janus_cb_va = 0ull;
+static _Thread_local uint64_t g_janus_cb_arg = 0ull;
 static _Thread_local int g_janus_cb_depth = 0;
 static _Thread_local uint8_t g_janus_cb_stacks[4][32 * 1024] __attribute__((aligned(16)));
 
@@ -272,6 +273,7 @@ static int janus_qsort_tramp(const void *a, const void *b) {{
     sub.r[X64_RSP] = (uint64_t)(uintptr_t)(g_janus_cb_stacks[d] + sizeof(g_janus_cb_stacks[d]) - 64u);
     sub.r[X64_RDI] = (uint64_t)(uintptr_t)a;
     sub.r[X64_RSI] = (uint64_t)(uintptr_t)b;
+    sub.r[X64_RDX] = g_janus_cb_arg;
     {pfx}_call(&sub, g_janus_cb_va);
     g_janus_cb_depth--;
     return (int)(int32_t)sub.r[X64_RAX];
@@ -301,6 +303,40 @@ static int janus_run_main_va(uint64_t main_va, int argc, char **argv) {{
     mcpu.r[X64_RSI] = (uint64_t)(uintptr_t)argv;
     {pfx}_call(&mcpu, main_va);
     return (int)(int32_t)mcpu.r[X64_RAX];
+}}
+
+/* Clean-room headless SDL2 software-framebuffer + PCM audio bridge (Pass 48B) */
+typedef struct {{
+    int inited;
+    int w, h;
+    uint32_t frames_presented;
+    uint32_t ticks_ms;
+    uint64_t fb_fnv;
+    uint64_t audio_bytes;
+    uint64_t audio_fnv;
+    uint32_t *pixels;
+}} janus_sdl2_state_t;
+static janus_sdl2_state_t g_janus_sdl = {{ 0, 0, 0, 0u, 0u, 14695981039346656037ull, 0ull, 14695981039346656037ull, NULL }};
+
+static void janus_sdl_hash_bytes(uint64_t *h, const uint8_t *p, size_t n) {{
+    uint64_t v = *h;
+    for (size_t i = 0; i < n; ++i) {{ v ^= (uint64_t)p[i]; v *= 1099511628211ull; }}
+    *h = v;
+}}
+
+static void janus_sdl_maybe_dump_ppm(void) {{
+    const char *path = getenv("JANUS_SDL_DUMP_PPM");
+    if (!path || !path[0] || !g_janus_sdl.pixels || g_janus_sdl.w <= 0 || g_janus_sdl.h <= 0) return;
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return;
+    fprintf(fp, "P6\\n%d %d\\n255\\n", g_janus_sdl.w, g_janus_sdl.h);
+    size_t n = (size_t)g_janus_sdl.w * (size_t)g_janus_sdl.h;
+    for (size_t i = 0; i < n; ++i) {{
+        uint32_t px = g_janus_sdl.pixels[i];
+        uint8_t rgb[3] = {{ (uint8_t)((px >> 16) & 0xFFu), (uint8_t)((px >> 8) & 0xFFu), (uint8_t)(px & 0xFFu) }};
+        fwrite(rgb, 1, 3, fp);
+    }}
+    fclose(fp);
 }}
 
 #ifdef __APPLE__
@@ -767,9 +803,17 @@ def _emit_thunk_case(norm: str) -> str:
         return "c->r[X64_RAX] = (uint64_t)(int64_t)janus_sysv_vformat((char *)janus_u_ptr(rdi), 4096u, (const char *)janus_u_ptr(rcx), c, 4);"
     if norm == "qsort":
         return (
-            "uint64_t _prev_cb = g_janus_cb_va; g_janus_cb_va = rcx; "
+            "uint64_t _prev_cb = g_janus_cb_va, _prev_arg = g_janus_cb_arg; "
+            "g_janus_cb_va = rcx; g_janus_cb_arg = 0ull; "
             "qsort(janus_u_ptr(rdi), (size_t)rsi, (size_t)rdx, janus_qsort_tramp); "
-            "g_janus_cb_va = _prev_cb; c->r[X64_RAX] = 0ull;"
+            "g_janus_cb_va = _prev_cb; g_janus_cb_arg = _prev_arg; c->r[X64_RAX] = 0ull;"
+        )
+    if norm == "qsort_r":
+        return (
+            "uint64_t _prev_cb = g_janus_cb_va, _prev_arg = g_janus_cb_arg; "
+            "g_janus_cb_va = rcx; g_janus_cb_arg = r8; "
+            "qsort(janus_u_ptr(rdi), (size_t)rsi, (size_t)rdx, janus_qsort_tramp); "
+            "g_janus_cb_va = _prev_cb; g_janus_cb_arg = _prev_arg; c->r[X64_RAX] = 0ull;"
         )
     if norm == "bsearch":
         return (
@@ -1532,6 +1576,38 @@ def _emit_thunk_case(norm: str) -> str:
         return "c->r[X64_RAX] = 0ull;"
     if norm == "vsnprintf":
         return "char *_vd = (char *)janus_u_ptr(rdi); const char *_vf = (const char *)janus_u_ptr(rdx); int _vr = snprintf(_vd, (size_t)rsi, \"%s\", _vf ? _vf : \"\"); c->r[X64_RAX] = (uint64_t)(int64_t)_vr;"
+    if norm in (
+        "ZSTD_trace_compress_begin", "ZSTD_trace_compress_end",
+        "ZSTD_trace_decompress_begin", "ZSTD_trace_decompress_end",
+    ):
+        return "c->r[X64_RAX] = 0ull;"
+    # Clean-room SDL2 software-framebuffer + PCM audio thunks (Pass 48B)
+    if norm == "SDL_Init":
+        return "g_janus_sdl.inited = 1; g_janus_sdl.frames_presented = 0u; g_janus_sdl.ticks_ms = 0u; g_janus_sdl.fb_fnv = 14695981039346656037ull; g_janus_sdl.audio_bytes = 0ull; g_janus_sdl.audio_fnv = 14695981039346656037ull; c->r[X64_RAX] = 0ull;"
+    if norm == "SDL_CreateWindow":
+        return "g_janus_sdl.w = (int)(int32_t)rcx; g_janus_sdl.h = (int)(int32_t)r8; if (g_janus_sdl.w <= 0) g_janus_sdl.w = 64; if (g_janus_sdl.h <= 0) g_janus_sdl.h = 64; free(g_janus_sdl.pixels); g_janus_sdl.pixels = (uint32_t *)calloc((size_t)g_janus_sdl.w * (size_t)g_janus_sdl.h, sizeof(uint32_t)); c->r[X64_RAX] = 0x5D100001ull;"
+    if norm == "SDL_CreateRenderer":
+        return "c->r[X64_RAX] = 0x5D100002ull;"
+    if norm == "SDL_CreateTexture":
+        return "int _tw = (int)(int32_t)rcx, _th = (int)(int32_t)r8; if (_tw > 0 && _th > 0 && (_tw != g_janus_sdl.w || _th != g_janus_sdl.h)) { g_janus_sdl.w = _tw; g_janus_sdl.h = _th; free(g_janus_sdl.pixels); g_janus_sdl.pixels = (uint32_t *)calloc((size_t)_tw * (size_t)_th, sizeof(uint32_t)); } c->r[X64_RAX] = 0x5D100003ull;"
+    if norm == "SDL_UpdateTexture":
+        return "const uint8_t *_px = (const uint8_t *)janus_u_ptr(rdx); int _pitch = (int)(int32_t)rcx; if (_px && g_janus_sdl.pixels && g_janus_sdl.w > 0 && g_janus_sdl.h > 0) { size_t _rb = (size_t)g_janus_sdl.w * 4u; for (int _y = 0; _y < g_janus_sdl.h; ++_y) memcpy((uint8_t *)g_janus_sdl.pixels + (size_t)_y * _rb, _px + (size_t)_y * (size_t)_pitch, _rb); } c->r[X64_RAX] = 0ull;"
+    if norm in ("SDL_RenderClear", "SDL_RenderCopy", "SDL_PauseAudioDevice", "SDL_CloseAudioDevice", "SDL_DestroyTexture", "SDL_DestroyRenderer", "SDL_DestroyWindow"):
+        return "c->r[X64_RAX] = 0ull;"
+    if norm == "SDL_RenderPresent":
+        return "g_janus_sdl.frames_presented++; if (g_janus_sdl.pixels && g_janus_sdl.w > 0 && g_janus_sdl.h > 0) janus_sdl_hash_bytes(&g_janus_sdl.fb_fnv, (const uint8_t *)g_janus_sdl.pixels, (size_t)g_janus_sdl.w * (size_t)g_janus_sdl.h * 4u); c->r[X64_RAX] = 0ull;"
+    if norm == "SDL_PollEvent":
+        return "c->r[X64_RAX] = 0ull;"
+    if norm == "SDL_Delay":
+        return "g_janus_sdl.ticks_ms += (uint32_t)rdi; c->r[X64_RAX] = 0ull;"
+    if norm == "SDL_GetTicks":
+        return "c->r[X64_RAX] = (uint64_t)g_janus_sdl.ticks_ms;"
+    if norm == "SDL_OpenAudioDevice":
+        return "c->r[X64_RAX] = 2ull;"
+    if norm == "SDL_QueueAudio":
+        return "const uint8_t *_ab = (const uint8_t *)janus_u_ptr(rsi); uint32_t _al = (uint32_t)rdx; if (_ab && _al > 0u) { g_janus_sdl.audio_bytes += (uint64_t)_al; janus_sdl_hash_bytes(&g_janus_sdl.audio_fnv, _ab, (size_t)_al); } c->r[X64_RAX] = 0ull;"
+    if norm == "SDL_Quit":
+        return "janus_sdl_maybe_dump_ppm(); if (getenv(\"JANUS_SDL_REPORT\")) { fprintf(stdout, \"JANUS_SDL2_SUMMARY w=%d h=%d frames=%u fb_fnv=%016llx audio_bytes=%llu audio_fnv=%016llx\\n\", g_janus_sdl.w, g_janus_sdl.h, g_janus_sdl.frames_presented, (unsigned long long)g_janus_sdl.fb_fnv, (unsigned long long)g_janus_sdl.audio_bytes, (unsigned long long)g_janus_sdl.audio_fnv); fflush(stdout); } free(g_janus_sdl.pixels); g_janus_sdl.pixels = NULL; g_janus_sdl.inited = 0; c->r[X64_RAX] = 0ull;"
     if norm in _DATA_IMPORT_NAMES:
         return "c->r[X64_RAX] = 0ull;"
     return f'fprintf(stderr, "JANUS_UNIMPLEMENTED_IMPORT {norm}\\n"); c->halted = 1; return;'

@@ -14,7 +14,7 @@ Usage:
   python3.14 -m janus_aot.cli package-release --out-dir <dir> [--verify]
   python3.14 -m janus_aot.cli export-standalone --out-dir <dir>
   python3.14 -m janus_aot.cli benchmark [--markdown]
-  python3.14 -m janus_aot.cli verify-reversible [--which apple2|ibm5150|pdp11|cpm_z80|solaris|freebsd_oglinux|dec_gem|big_iron|native_68k_alpha|hw_ring0|wasm_pkg|android|android_all|vax|marooned_micros|audio_vst|industrial_embedded|obscure_isas|dsp_avionics|rtos_bigiron|bluetooth|bt_hid_pqc|ios_interposers|wireless_mcu|infra_medical|harden_raw_flash|wild_binary|stock_vm|fuzz_proxies|fp_depth|stock_linux_ko|bench|userland_recomp|userland_scale|fallback_bench|wild_userland|win_userland|release_pkg|userland_mt|userland_lib|triage|heavyweight_wild|docker_release|both|all]
+  python3.14 -m janus_aot.cli verify-reversible [--which apple2|ibm5150|pdp11|cpm_z80|solaris|freebsd_oglinux|dec_gem|big_iron|native_68k_alpha|hw_ring0|wasm_pkg|android|android_all|vax|marooned_micros|audio_vst|industrial_embedded|obscure_isas|dsp_avionics|rtos_bigiron|bluetooth|bt_hid_pqc|ios_interposers|wireless_mcu|infra_medical|harden_raw_flash|wild_binary|stock_vm|fuzz_proxies|fp_depth|stock_linux_ko|bench|userland_recomp|userland_scale|fallback_bench|wild_userland|win_userland|release_pkg|userland_mt|userland_lib|triage|heavyweight_wild|docker_release|wild_dlopen|wild_linux_signals|heavyweight_win64|wild_32bit|codec_sdl2|both|all]
   python3.14 -m janus_aot.cli ui [--host 127.0.0.1] [--port 8765] [--open]
   python3.14 -m janus_aot.cli build <driver_path> --out-dir <dir> [--arch x86_64|arm64|arm32|x86_32|macos_arm64|macos_x86_64|macos_universal|linux_x86_64|linux_arm64|both|all]
   python3.14 -m janus_aot.cli build-win-shim <driver_path> --framework ndis|scsiport|storport|videoprt --out-dir <dir> [--arch x86_64|arm64|arm32|x86_32|all]
@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     p_vrev = sub.add_parser("verify-reversible", help="Run live bilateral, reversible, VAX, Game Boy/Micros, VST/Audio, Industrial/RTOS, Obscure Lab/DSP/Avionics/SAR/Big Iron, Bluetooth, PatchRAM/Interposers/iOS, Wireless MCU, Infra/Medical/Pre-Boot, Universal Harden/Raw-Flash, Wild-Binary, EDK2 UEFI/OS Packages, Parser Fuzz/Proxies, Android (1.0-16+), ring-0 QEMU, and WASM verification suites")
     p_vrev.add_argument(
         "--which",
-        choices=("apple2", "ibm5150", "pdp11", "cpm_z80", "solaris", "freebsd_oglinux", "dec_gem", "big_iron", "native_68k_alpha", "hw_ring0", "wasm_pkg", "android", "android_all", "vax", "marooned_micros", "audio_vst", "industrial_embedded", "obscure_isas", "dsp_avionics", "rtos_bigiron", "bluetooth", "bt_hid_pqc", "ios_interposers", "wireless_mcu", "infra_medical", "harden_raw_flash", "wild_binary", "stock_vm", "fuzz_proxies", "fp_depth", "stock_linux_ko", "bench", "userland_recomp", "userland_scale", "fallback_bench", "wild_userland", "win_userland", "release_pkg", "userland_mt", "userland_lib", "triage", "heavyweight_wild", "docker_release", "wild_dlopen", "wild_linux_signals", "heavyweight_win64", "wild_32bit", "both", "all"),
+        choices=("apple2", "ibm5150", "pdp11", "cpm_z80", "solaris", "freebsd_oglinux", "dec_gem", "big_iron", "native_68k_alpha", "hw_ring0", "wasm_pkg", "android", "android_all", "vax", "marooned_micros", "audio_vst", "industrial_embedded", "obscure_isas", "dsp_avionics", "rtos_bigiron", "bluetooth", "bt_hid_pqc", "ios_interposers", "wireless_mcu", "infra_medical", "harden_raw_flash", "wild_binary", "stock_vm", "fuzz_proxies", "fp_depth", "stock_linux_ko", "bench", "userland_recomp", "userland_scale", "fallback_bench", "wild_userland", "win_userland", "release_pkg", "userland_mt", "userland_lib", "triage", "heavyweight_wild", "docker_release", "wild_dlopen", "wild_linux_signals", "heavyweight_win64", "wild_32bit", "codec_sdl2", "both", "all"),
         default="both",
     )
 
@@ -434,6 +434,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.which in ("wild_32bit", "all"):
             from .heavyweight_and_32bit_rescue import verify_pass47b_wild_32bit_userland_rescue
             out_rev["wild_32bit"] = verify_pass47b_wild_32bit_userland_rescue()
+        if args.which in ("codec_sdl2", "all"):
+            from .heavyweight_codec_and_sdl2_rescue import verify_pass48_libzstd_140k_and_sdl2
+            out_rev["codec_sdl2"] = verify_pass48_libzstd_140k_and_sdl2()
         all_ok = all(bool(v.get("all_passed", v.get("passed"))) for v in out_rev.values())
         out_rev["all_passed"] = all_ok
         print(json.dumps(out_rev, indent=2))

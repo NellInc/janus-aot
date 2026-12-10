@@ -1,4 +1,4 @@
-# JANUS-AOT Release Notes (v0.44.0)
+# JANUS-AOT Release Notes (v0.45.0)
 
 Clean-room Apache-2.0 universal ahead-of-time (AOT) kernel driver, plugin, and firmware binary lifter, hardener, host-side protocol interposer, and cross-OS recompiler. 100% independent of Apple Rosetta 2 (`JANUS_NO_ROSETTA=1`).
 
@@ -9,6 +9,14 @@ Clean-room Apache-2.0 universal ahead-of-time (AOT) kernel driver, plugin, and f
 - **144 Output Targets & 94 Built-in Showcase Drivers:** Windows (Win3.1 through Win11 x64/ARM64 + BTHPORT), macOS/iOS/iPadOS/Classic Mac/NeXTSTEP, Linux/BlueZ, Android 1.0 through 16+ (17 targets, 21 release profiles), Audio VST2/VST3/AU/AUv3/CLAP, Industrial RTOS/Medical/Defense/SAR/Wireless MCUs/Pre-Boot UEFI/OpenBMC, Unix/Big Iron/Retro/Micro, and zero-import `wasm32`.
 - **Universal `--harden` Auto-Hardening Pass:** Idempotently injects 4 runtime guards across all 32 CPU ISAs: stack canary framing (`-11`), strict basic-block CFI target allowlists (`-13`), MMIO/DMA bounds and wraparound checks (`-14`), and execution-budget loop tripwires (`-15`), plus an opt-in preamble checked buffer-write helper (`janus_harden_guard_buffer_write`, `-12`).
 - **`--raw-flash` Bare-Metal Auto-Discovery:** Parses Intel HEX and Motorola S-Record streams with strict checksum/record-count validation and heuristically discovers ISA, endianness, load base, and entry point for headerless EPROM `.bin` dumps across 10 bare-metal MCU/microcomputer ISAs.
+
+## Pass 48 Highlights (140,675-Insn Wild `libzstd 1.6.0` Compression Library, Cross-ISA SDL2 Graphics & PCM Audio Rescue, Zero-Python 3-OS Binaries & Homebrew Tap)
+
+- **Pass 48 (`heavyweight_codec_and_sdl2_rescue.py`, `lift_x64.py`, `userland_recompiler.py`, `userland_lib_and_linux_rescue.py`, `ci/github-actions-build-binaries.yml`, `ci/github-actions-publish-pypi.yml`):**
+  - Extended `lift_x64.py` with BMI2 (`shlx`/`shrx`/`sarx`/`bzhi`/`rorx`), SSE2/SSE4.1 packed word/byte/blend operations (`punpcklbw`/`punpckhbw`/`punpcklwd`/`punpckhwd`, `psllw`/`psrlw`/`psraw`, `packuswb`/`packsswb`/`packusdw`/`packssdw`, `pmullw`/`pmulhw`/`pmulhuw`, `pmovmskb`, `shufpd`, `pshuflw`/`pshufhw`, `pmuludq`, `blendvps`/`blendvpd`/`pblendvb`/`blendps`/`blendpd`), and `cpuid`; added `qsort_r`, `ZSTD_trace_*` weak hooks, and a clean-room headless SDL2 software-framebuffer + PCM audio bridge (`SDL_Init`..`SDL_Quit` + `JANUS_SDL_DUMP_PPM`) in `userland_recompiler.py`.
+  - Verified unmodified Alpine Linux `v3.21` **`libzstd.so.1.6.0`** (`669,376 B`, `27,307` blocks, **`140,675` x86-64 insns**, `0` unsupported, `186` exports, new single-binary x86-64 scale record) recompiled via `recomp-lib --to macos_arm64 --harden --sharded` and executed live on Apple Silicon ARM64 (`JANUS_NO_ROSETTA=1`): `ZSTD_versionNumber() == 10600`, live level-3 and level-6 compress/decompress round-trips (`3,456 B -> 116 B -> 3,456 B`), 1-byte frame-header & mid-stream tamper controls caught, and 1-byte plaintext mutation control caught.
+  - Verified a compiled `x86_64` Mach-O SDL2 plasma + PCM audio synth demo (`57` blocks, `239` auto-vectorized SSE4.1/SSE2 insns, `0` unsupported, `--harden`) executing live on Apple Silicon ARM64 bit-exact against native ARM64 C across all 6 frames (`fb_fnv=17b1422124ea0125`, `9,229 B` valid `P6` PPM) and `3,072 B` PCM audio (`audio_fnv=22ab9e0082d5b325`), with a 1-byte color-seed mutation control caught.
+  - Added 3-OS standalone single-file zero-Python PyInstaller binary CI (`janus-aot-macos-arm64`, `janus-aot-linux-x86_64`, `janus-aot-windows-x86_64.exe` + `SHA256SUMS-binaries.txt`), OIDC PyPI Trusted Publishing CI (`publish-pypi.yml`), and public Homebrew tap distribution (`brew install nellinc/tap/janus-aot`).
 
 ## Passes 43 to 47B Highlights (91.3K-Insn Wild `liblua 5.4` + `libjq 1.8` Shared Libraries, 5/5 Wild 32-Bit Alpine `i386` ELF32->ARM64, Full-CRT MinGW UCRT Win64/Win32 PE Rescue, 6/6 Wild Alpine `x86_64`, 24/24 Wild `/usr/bin/*`, Real `setjmp`/`longjmp` + Signals, Chained `dlopen` & Docker Proof)
 
