@@ -1,0 +1,38 @@
+# JANUS-AOT CI Workflow Template (copy to .github/workflows/janus-aot.yml on standalone release repo)
+name: JANUS-AOT CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  fast-smoke-and-packaging:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      JANUS_NO_ROSETTA: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system toolchains (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld gcc tcpdump nodejs
+      - name: Install JANUS-AOT & test dependencies
+        run: |
+          python -m pip install --upgrade pip "setuptools>=77.0" build pytest
+          python -m pip install -e ".[dev]"
+      - name: Build PEP 517 wheel & verify zero warnings
+        run: |
+          python -B -m janus_aot.cli package-release --out-dir dist-release --verify
+      - name: Run fast smoke tier
+        run: |
+          python -B -m pytest -p no:cacheprovider -m fast -v tests/
