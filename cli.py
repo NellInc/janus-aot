@@ -22,6 +22,7 @@ Usage:
   python3.14 -m janus_aot.cli build-macos-legacy <driver_path> --target macos_classic_68k|macos_classic_ppc_pef|macos_kext_ppc|macos_kext_i386|macos_kext_x86_64|macos_kext_arm64|macos_kext_universal --out-dir <dir>
   python3.14 -m janus_aot.cli build-linux-ko <driver_path> --framework network|scsi|video|pci|generic --out-dir <dir> [--arch linux_x86_64|linux_arm64|linux_x86_32|linux_arm32|linux_riscv64|linux_ppc_be|all]
   python3.14 -m janus_aot.cli build-win64 <ne2000_xp|ne2000_ia64|ne2000_arm64|aha154x_mips|aha154x_alpha|rtl8139|rtl8029|rtl8029_arm32|atapi|amsint|vga|vioscsi|vgapnp64|vgaia64> --out-dir <dir> [--profile nt52|nt10_hvci|both] [--arch x86_64|arm64|both] [--verify-rosetta]
+  python3.14 -m janus_aot.cli build-wasm-demo <doomgeneric_freedoom|alpine_libpng16|second_reality|farbrausch_ktg_v2> --out <out.wasm> [--out-wad-gz <out.wad.gz>] [--work-dir <dir>] [--shards 8]
   python3.14 -m janus_aot.cli certify [--arch x86_32|x86_64|arm64|arm32|x86_16|m68k|ppc_be|riscv64|mos6502|sparc|sparc64|pdp11|z80|mips_be|s390x|risc|ia64|all] [--states 16] [--rosetta-free]
 """
 from __future__ import annotations
@@ -260,6 +261,13 @@ def main(argv: list[str] | None = None) -> int:
     p_w64.add_argument("--profile", choices=("nt52", "nt10_hvci", "both"), default=None)
     p_w64.add_argument("--arch", choices=("x86_64", "arm64", "both"), default="x86_64")
     p_w64.add_argument("--verify-rosetta", action="store_true")
+
+    p_wd = sub.add_parser("build-wasm-demo", help="Reproducibly lift & compile zero-import browser WebAssembly showcase modules")
+    p_wd.add_argument("demo", choices=("doomgeneric_freedoom", "alpine_libpng16", "second_reality", "farbrausch_ktg_v2"))
+    p_wd.add_argument("--out", required=True, help="Output .wasm file path")
+    p_wd.add_argument("--out-wad-gz", dest="out_wad_gz", default=None, help="Optional trimmed E1M1 .wad.gz path (doomgeneric_freedoom)")
+    p_wd.add_argument("--work-dir", dest="work_dir", default=None, help="Optional persistent build scratch directory")
+    p_wd.add_argument("--shards", type=int, default=8, help="Parallel wasm32 C translation unit shard count")
 
     args = ap.parse_args(argv)
 
@@ -828,6 +836,18 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(out, indent=2))
         ok = all(a["valid"] for a in audits) and (not args.verify_rosetta or out["rosetta_bridge"]["exit_code"] == 0)
         return 0 if ok else 1
+
+    if args.cmd == "build-wasm-demo":
+        from .wasm_demo_builders import build_wasm_demo
+        res = build_wasm_demo(
+            args.demo,
+            args.out,
+            out_wad_gz=args.out_wad_gz,
+            work_dir=args.work_dir,
+            n_shards=int(args.shards),
+        )
+        print(json.dumps(res, indent=2))
+        return 0
 
     return 2
 

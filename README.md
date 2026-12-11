@@ -9,71 +9,59 @@ Clean-room, Apache-2.0 universal ahead-of-time (AOT) kernel driver converter and
 
 Converts drivers and plugins across **32 CPU ISAs (+ IEC 61131-3 PLC IL)**, **56 binary format families**, **144 output targets**, and **94 built-in cross-era showcase drivers** spanning 53 years of computing (1973 to 2026+): **All Versions of Android (1.0 [2008] to 16+ [2026+], 17 targets, 21 release profiles)**, **Audio DSP Plugins (10 targets: VST2, VST3, AudioUnit, iOS/iPadOS AUv3 & CLAP with live Apple Silicon ARM64 DSP proof)**, **Industrial RTOS, Medical, Defense/Avionics, SAR, Wireless MCUs, Bluetooth Hardening, Interposers, Pre-Boot & Embedded (40 targets: Espressif ESP32 Xtensa LX6/LX7, Atmel AVR, Microchip PIC18, Infineon TriCore AURIX ECU, TI MSP430 Medical Pump, IEC 61131-3 PLC WASM Safety Interlock, UEFI DXE / PCI Option ROM, Aspeed OpenBMC FIT, TWAIN/SANE/UVC/FireWire Bridge, Broadcom `.hcd` PatchRAM, Intel `.sfi`, Nordic nRF52 BLE, WASM BT HCI Firewall, WASM PostScript/PCL Printer Rasterizer, QNX Neutrino, VxWorks DKM, pSOS+, RTEMS SPARC LEON, LynxOS-178 & INTEGRITY-178 ARINC 653, FreeRTOS, Zephyr, Phar Lap ETS, Microware OS-9/6809 & OS-9/68k, SuperH SH-4, Intel 8051/MCS-51, TI TMS320 Medical Ultrasound DSP, MIL-STD-1750A Avionics, Motorola DSP56300 TETRA/P25, Novell NetWare `.NLM`, OpenVMS Alpha/Itanium, HP-UX Itanium, Palm OS 68k `.PRC`, Symbian `E32Image`, ARM Cortex-M4 & RISC-V 32)**, **DEC VAX/PDP-11, HP-UX PA-RISC, Game Boy, British & Classic Micros, Workstations, Big Iron & WebAssembly (38 Unix/Big Iron/Retro/Micro/WASM targets: 1973 DEC RT-11 `.SAV` & RSX-11M `.TSK`, 1974 CP/M-80 Z80, 1975 Research Unix V7 PDP-11, 1977 DEC VAX 4.3BSD & OpenVMS VAX, 1981 BBC Micro / Acorn Electron 6502 Sideways ROM, 1982 Commodore 64 `CBM80`, 1982 ZX Spectrum `.TAP`, 1983 MSX ROM, 1985 Digital Research GEM & AmigaOS `Hunk`, 1986 HP-UX PA-RISC 1.1 `SOM`, 1987 Acorn Archimedes / RISC OS `&FFA` RMF, 1988 SunOS 4 SPARC `a.out`, 1989 Nintendo Game Boy Sharp SM83 `.gb` Link Cable ROM, DEC ULTRIX/Tru64 ECOFF, SGI IRIX 32/64-bit MIPS BE, Tandem/HPE NonStop Guardian MIPS/Itanium, IBM AIX `XCOFF32`, IBM z/OS `GOFF`, IBM i / OS/400, Plan 9, BeOS/Haiku, Solaris/illumos, FreeBSD 5-ISA, and zero-import `wasm32`)**, **Linux & BlueZ (10 targets incl. Hardened BlueZ HCI `.ko`, OG Linux `a.out` & IBM s390x)**, **PC / Windows / OS/2 / WinCE / BTHPORT (11 targets incl. Hardened Windows `BTHPORT.SYS`, 1981 IBM 5150, OS/2 1.x 16-bit `NE` & Warp `LX`, Win3.1 through Win11 x64/ARM64, and Windows CE)**, and **Apple / iOS / iPadOS / NeXTSTEP (18 targets: 1977 Apple II 6502, Classic Mac 68k/PEF, 1989 NeXTSTEP 68k `.driver`, OS X `.kext`, macOS & iPadOS DriverKit `.dext`, iOS Network Extension & CoreBluetooth `XCFramework`s, and `.dylib`)**, with **100% independence from Apple Rosetta 2**.
 
-## Installation
-
-Install locally from source (Python 3.11+, zero Apple Rosetta 2 dependency):
-
-```bash
-git clone https://github.com/NellInc/janus-aot.git
-cd janus-aot
-python3 -m pip install -e ".[dev]"
-```
-
-Or install via Homebrew (zero Python required on macOS ARM64 / Linux x86_64), grab a standalone binary or wheel from [GitHub Releases](https://github.com/NellInc/janus-aot/releases/latest), or run the multi-arch container image (`linux/amd64` + `linux/arm64`) from GHCR:
-
-```bash
-brew install nellinc/tap/janus-aot
-docker run --rm ghcr.io/nellinc/janus-aot:0.45.0 test-run unix_v7_pdp11_aout
-```
-
 ## Quick start: One-Click Universal Converter & Live WASM Sandbox
 
 Launch the zero-dependency local Web UI (pure Python stdlib `http.server` + single-file HTML/CSS/JS, featuring live WebAssembly test-run execution, side-by-side original disassembly vs lifted C, one-click multi-OS batch `.zip` export, and target-ready DKMS / Windows `.inf` / FreeBSD `bsd.kmod.mk` install packages):
 
 ```bash
-janus-aot ui --host 127.0.0.1 --port 8765 --open
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=research/win98-dvd-fix/ntmini \
+  python3.14 -B -m janus_aot.cli ui --host 127.0.0.1 --port 8765 --open
 ```
 
 Or run one-click CLI conversions, live WebAssembly test-runs, and verification suites directly (fully functional with `JANUS_NO_ROSETTA=1`):
 
 ```bash
 # List all 144 output targets and 94 built-in cross-era showcase drivers (covering all 32 CPU ISAs + PLC IL & 50 of 56 format families)
-janus-aot catalog
+python3.14 -m janus_aot.cli catalog
 
 # Convert Android 1.0 (2008 ARMv5TE) <-> Android 16 (2026+ GKI 6.12 RISC-V 64), or 1975 PDP-11 -> Android GKI ARM64
-JANUS_NO_ROSETTA=1 janus-aot convert android_1_0_armv5_ne2000 --to android_gki_riscv64 --android-version 16 --out-dir /tmp/out
-JANUS_NO_ROSETTA=1 janus-aot convert android_16_gki_riscv64_ne2000 --to android_legacy_armv5 --android-version 1.0 --out-dir /tmp/out
-JANUS_NO_ROSETTA=1 janus-aot convert unix_v7_pdp11_aout --to android_gki_arm64 --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli convert android_1_0_armv5_ne2000 --to android_gki_riscv64 --android-version 16 --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli convert android_16_gki_riscv64_ne2000 --to android_legacy_armv5 --android-version 1.0 --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli convert unix_v7_pdp11_aout --to android_gki_arm64 --out-dir /tmp/out
 
 # Reverse-compile modern ARM64 -> 1974 CP/M-80 Z80, 1975 Unix V7 PDP-11, 1977 Apple II 6502, 1985 Amiga 68k, or Tru64 Alpha
-JANUS_NO_ROSETTA=1 janus-aot convert modern_arm64_cpm_ne2000 --to cpm80_z80 --out-dir /tmp/out
-JANUS_NO_ROSETTA=1 janus-aot convert modern_arm64_unix_ne2000 --to pdp11_unix_v7 --out-dir /tmp/out
-JANUS_NO_ROSETTA=1 janus-aot convert modern_arm64_unix_ne2000 --to amiga_hunk_68k --out-dir /tmp/out
-JANUS_NO_ROSETTA=1 janus-aot convert modern_arm64_unix_ne2000 --to dec_tru64_alpha --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli convert modern_arm64_cpm_ne2000 --to cpm80_z80 --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli convert modern_arm64_unix_ne2000 --to pdp11_unix_v7 --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli convert modern_arm64_unix_ne2000 --to amiga_hunk_68k --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli convert modern_arm64_unix_ne2000 --to dec_tru64_alpha --out-dir /tmp/out
 
 # Compile any historical driver (e.g. 1975 PDP-11) to WebAssembly and run live in Node v24
-JANUS_NO_ROSETTA=1 janus-aot test-run unix_v7_pdp11_aout
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli test-run unix_v7_pdp11_aout
 
 # Convert IBM Mainframe s390x -> IBM AIX XCOFF, or SGI IRIX MIPS BE -> OS/2 Warp LX
-JANUS_NO_ROSETTA=1 janus-aot convert ibm_s390x_zarch_ne2000 --to ibm_aix_xcoff --out-dir /tmp/out
-JANUS_NO_ROSETTA=1 janus-aot convert sgi_irix_mips_be_ne2000 --to os2_warp_lx --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli convert ibm_s390x_zarch_ne2000 --to ibm_aix_xcoff --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli convert sgi_irix_mips_be_ne2000 --to os2_warp_lx --out-dir /tmp/out
 
 # Auto-harden any lifted driver across all 32 CPU ISAs (--harden) or inspect raw Intel HEX / Motorola S-Record / EPROM dumps
-JANUS_NO_ROSETTA=1 janus-aot convert msp430_infusion_pump_sample --to wasm32_sandbox --harden --out-dir /tmp/out
-JANUS_NO_ROSETTA=1 janus-aot inspect-raw-flash firmware.hex
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli convert msp430_infusion_pump_sample --to wasm32_sandbox --harden --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli inspect-raw-flash firmware.hex
 
 # Recompile x86_64 Mach-O, Linux ELF64, or Windows PE32/PE32+ userland binaries & shared libraries to native ARM64, or run <1s rescue triage
-JANUS_NO_ROSETTA=1 janus-aot triage /usr/bin/rev
-JANUS_NO_ROSETTA=1 janus-aot recomp-userland /usr/bin/rev --to macos_arm64 --harden --out-dir /tmp/out
-JANUS_NO_ROSETTA=1 janus-aot recomp-lib plugin.dll --to macos_arm64 --harden --out-dir /tmp/out
-JANUS_NO_ROSETTA=1 janus-aot recomp-userland tool.exe --to win_arm64 --harden --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli triage /usr/bin/rev
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli recomp-userland /usr/bin/rev --to macos_arm64 --harden --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli recomp-lib plugin.dll --to macos_arm64 --harden --out-dir /tmp/out
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli recomp-userland tool.exe --to win_arm64 --harden --out-dir /tmp/out
 
 # Build warning-free PEP 517 wheel + sdist + SHA256SUMS.txt + release_manifest.json or export a clean standalone repo
-JANUS_NO_ROSETTA=1 janus-aot package-release --out-dir /tmp/janus_dist --verify
-JANUS_NO_ROSETTA=1 janus-aot export-standalone --out-dir /tmp/janus_aot_standalone
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli package-release --out-dir /tmp/janus_dist --verify
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli export-standalone --out-dir /tmp/janus_aot_standalone
+
+# Reproducibly build zero-import browser WebAssembly showcase modules (O(log N) sharded wasm32 + --harden)
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli build-wasm-demo alpine_libpng16 --out /tmp/alpine_libpng16_upstream.wasm
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli build-wasm-demo doomgeneric_freedoom --out /tmp/x64_doomgeneric_freedoom.wasm --out-wad-gz /tmp/freedoom_e1m1.wad.gz
 
 # Run all live reversible, Big Iron, hardware-class, ring-0 QEMU, userland, and WASM verification suites
-JANUS_NO_ROSETTA=1 janus-aot verify-reversible --which all
+JANUS_NO_ROSETTA=1 python3.14 -m janus_aot.cli verify-reversible --which all
 ```
 
 ## Purpose and charter boundary
@@ -194,16 +182,16 @@ JANUS-AOT is released under the [Apache License 2.0](LICENSE) as a general-purpo
 ## CLI usage
 
 ```bash
-janus-aot ui --host 127.0.0.1 --port 8765 --open
-janus-aot catalog
-janus-aot test-run unix_v7_pdp11_aout
-janus-aot convert modern_arm64_cpm_ne2000 --to cpm80_z80 --out-dir /tmp/out
-janus-aot convert modern_arm64_unix_ne2000 --to amiga_hunk_68k --out-dir /tmp/out
-janus-aot triage /usr/bin/rev
-janus-aot recomp-userland /path/to/x64_tool --to macos_arm64 --out-dir /tmp/recomp --harden --sharded
-janus-aot recomp-lib /path/to/x64_lib.dylib --to macos_arm64 --out-dir /tmp/recomp --harden
-janus-aot package-release --out-dir /tmp/janus_dist --verify
-janus-aot export-standalone --out-dir /tmp/janus_aot_standalone
-janus-aot verify-reversible --which all
-janus-aot certify --arch all --states 16 --rosetta-free
+python3.14 -m janus_aot.cli ui --host 127.0.0.1 --port 8765 --open
+python3.14 -m janus_aot.cli catalog
+python3.14 -m janus_aot.cli test-run unix_v7_pdp11_aout
+python3.14 -m janus_aot.cli convert modern_arm64_cpm_ne2000 --to cpm80_z80 --out-dir /tmp/out
+python3.14 -m janus_aot.cli convert modern_arm64_unix_ne2000 --to amiga_hunk_68k --out-dir /tmp/out
+python3.14 -m janus_aot.cli triage /usr/bin/rev
+python3.14 -m janus_aot.cli recomp-userland /path/to/x64_tool --to macos_arm64 --out-dir /tmp/recomp --harden --sharded
+python3.14 -m janus_aot.cli recomp-lib /path/to/x64_lib.dylib --to macos_arm64 --out-dir /tmp/recomp --harden
+python3.14 -m janus_aot.cli package-release --out-dir /tmp/janus_dist --verify
+python3.14 -m janus_aot.cli export-standalone --out-dir /tmp/janus_aot_standalone
+python3.14 -m janus_aot.cli verify-reversible --which all
+python3.14 -m janus_aot.cli certify --arch all --states 16 --rosetta-free
 ```

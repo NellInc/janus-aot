@@ -10,6 +10,13 @@ Clean-room Apache-2.0 universal ahead-of-time (AOT) kernel driver, plugin, and f
 - **Universal `--harden` Auto-Hardening Pass:** Idempotently injects 4 runtime guards across all 32 CPU ISAs: stack canary framing (`-11`), strict basic-block CFI target allowlists (`-13`), MMIO/DMA bounds and wraparound checks (`-14`), and execution-budget loop tripwires (`-15`), plus an opt-in preamble checked buffer-write helper (`janus_harden_guard_buffer_write`, `-12`).
 - **`--raw-flash` Bare-Metal Auto-Discovery:** Parses Intel HEX and Motorola S-Record streams with strict checksum/record-count validation and heuristically discovers ISA, endianness, load base, and entry point for headerless EPROM `.bin` dumps across 10 bare-metal MCU/microcomputer ISAs.
 
+## Pass 52 Highlights (Playable Freedoom & Unmodified Alpine `libpng16.so` Browser WASMs, Reproducible `build-wasm-demo` CLI & O(log N) Sharded Wasm32 Dispatcher)
+
+- **Pass 52 (`wasm_demo_builders.py`, `cli.py`, `tests/test_wasm_demo_builders.py`, `THIRD_PARTY_NOTICES.md`):**
+  - Added reproducible zero-import WebAssembly demo builders (`wasm_demo_builders.py`) and CLI command `janus-aot build-wasm-demo <doomgeneric_freedoom|alpine_libpng16|second_reality|farbrausch_ktg_v2>` using `split_lifted_x64_for_wasm()` (O(1)-stack trampoline + sorted `{va, fn}` O(log N) binary-search dispatcher cutting `clang --target=wasm32 -O2` compile time by ~200x), plus deterministic `trim_freedoom_wad_for_e1m1()` (with fast pytest unit and mutation tests).
+  - Built and verified **playable 320x200 Freedoom 1993 Doom in zero-import Browser WASM** (`x64_doomgeneric_freedoom.wasm`, `6.12 MB` / `702 KB` gzip, `13,898` basic blocks, `65,956` x86-64 insns, `0` unsupported, `0` host imports, `--harden` 5/5 traps) paired with trimmed BSD-3-Clause `freedoom_e1m1.wad.gz` (`2.62 MB`, client-side `DecompressionStream("gzip")`), live keyboard/D-pad controls, and verified keystroke framebuffer divergence in CI.
+  - Built and verified **unmodified Alpine Linux v3.21 `libpng16.so.16.59.0` in zero-import Browser WASM** (`alpine_libpng16_upstream.wasm`, `3.55 MB` / `398 KB` gzip, `8,562` blocks, `30,572` x86-64 insns, `276` exports, `0` unsupported, `0` host imports, paired with freestanding `madler/zlib 1.3.1`), supporting live local PNG decode to HTML5 Canvas, bit-exact PNG re-encode/decode round-trip, and 1-byte mid-stream tamper rejection (bringing `janusrecomp.org` to **18 live WASM tabs / 20 zero-import `.wasm` modules**, all verified in 3-OS CI).
+
 ## Pass 51 Highlights (Farbrausch `.kkrieger`-Lineage OpenKTG 3D Normal-Mapped Corridor & V2 Synthesizer Rescue + `THIRD_PARTY_NOTICES.md`)
 
 - **Pass 51 (`kkrieger_farbrausch_rescue.py`, `lift_x64.py`, `userland_recompiler.py`, `THIRD_PARTY_NOTICES.md`):**
