@@ -1074,6 +1074,15 @@ def _emit_insn_x64(
     if mn in ("int3", "ud2", "hlt"):
         lines.append(f"    c->rip = 0x{ins.address:x}ull; c->halted = 1; return;")
         return lines, True
+    if mn == "syscall":
+        next_va = ins.address + ins.size
+        lines.append(
+            f"    c->r[X64_RCX] = 0x{next_va:x}ull; c->r[X64_R11] = c->rflags; "
+            f"c->rip = 0x{next_va:x}ull; "
+            f"if (c->on_import) {{ c->on_import(c, 0x5C000000u | ((uint32_t)c->r[X64_RAX] & 0xFFFFu)); if (c->halted) return; }} "
+            f"else {{ c->halted = 1; return; }}"
+        )
+        return lines, False
     if mn == "cld":
         lines.append("    c->rflags &= ~(uint64_t)X86_DF;")
         return lines, False
