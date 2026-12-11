@@ -1079,7 +1079,7 @@ def _emit_insn_x64(
         lines.append(
             f"    c->r[X64_RCX] = 0x{next_va:x}ull; c->r[X64_R11] = c->rflags; "
             f"c->rip = 0x{next_va:x}ull; "
-            f"if (c->on_import) {{ c->on_import(c, 0x5C000000u | ((uint32_t)c->r[X64_RAX] & 0xFFFFu)); if (c->halted) return; }} "
+            f"if (c->on_import) {{ c->on_import(c, 0xFFFF0000u); if (c->halted) return; }} "
             f"else {{ c->halted = 1; return; }}"
         )
         return lines, False
