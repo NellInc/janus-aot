@@ -263,9 +263,17 @@ def main(argv: list[str] | None = None) -> int:
     p_w64.add_argument("--verify-rosetta", action="store_true")
 
     p_wd = sub.add_parser("build-wasm-demo", help="Reproducibly lift & compile zero-import browser WebAssembly showcase modules")
-    p_wd.add_argument("demo", choices=("doomgeneric_freedoom", "alpine_libpng16", "second_reality", "farbrausch_ktg_v2"))
+    p_wd.add_argument(
+        "demo",
+        choices=(
+            "doomgeneric_freedoom", "alpine_libpng16", "second_reality", "farbrausch_ktg_v2",
+            "tobu_gameboy_sm83", "neogeo_skylance_m68k", "directx_9_10_11_12_webgl2",
+        ),
+    )
     p_wd.add_argument("--out", required=True, help="Output .wasm file path")
     p_wd.add_argument("--out-wad-gz", dest="out_wad_gz", default=None, help="Optional trimmed E1M1 .wad.gz path (doomgeneric_freedoom)")
+    p_wd.add_argument("--rom-path", dest="rom_path", default=None, help="Input ROM file or directory (tobu_gameboy_sm83, neogeo_skylance_m68k)")
+    p_wd.add_argument("--out-gfx-gz", dest="out_gfx_gz", default=None, help="Optional packed graphics .bin.gz path (neogeo_skylance_m68k)")
     p_wd.add_argument("--work-dir", dest="work_dir", default=None, help="Optional persistent build scratch directory")
     p_wd.add_argument("--shards", type=int, default=8, help="Parallel wasm32 C translation unit shard count")
 
@@ -843,6 +851,8 @@ def main(argv: list[str] | None = None) -> int:
             args.demo,
             args.out,
             out_wad_gz=args.out_wad_gz,
+            rom_path=args.rom_path,
+            out_gfx_gz=args.out_gfx_gz,
             work_dir=args.work_dir,
             n_shards=int(args.shards),
         )
