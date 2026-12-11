@@ -142,6 +142,9 @@ def _build_shared_lib_wrapper_c(
         "#include <unistd.h>",
         "#include <utime.h>",
         "#include <wchar.h>",
+        "#ifdef JANUS_HAS_ZLIB",
+        "#include <zlib.h>",
+        "#endif",
         "#ifdef __APPLE__",
         "#include <copyfile.h>",
         "#include <fts.h>",
@@ -171,6 +174,24 @@ def _build_shared_lib_wrapper_c(
         "static int janus_run_main_va(uint64_t main_va, int argc, char **argv) { (void)main_va; (void)argc; (void)argv; return 0; }",
         "static void *g_janus_dlsym_slots[64];",
         "static uint32_t g_janus_dlsym_count = 0u;",
+        "static pthread_mutex_t g_janus_mtx_meta = PTHREAD_MUTEX_INITIALIZER;",
+        "static pthread_mutex_t *janus_get_host_mutex(void *guest_slot, int recursive) {",
+        "    if (!guest_slot) return NULL;",
+        "    pthread_mutex_t *m = NULL; memcpy(&m, guest_slot, sizeof(m));",
+        "    if (m && ((uintptr_t)m >= 0x10000ull)) return m;",
+        "    pthread_mutex_lock(&g_janus_mtx_meta);",
+        "    memcpy(&m, guest_slot, sizeof(m));",
+        "    if (!m || ((uintptr_t)m < 0x10000ull)) {",
+        "        m = (pthread_mutex_t *)calloc(1u, sizeof(pthread_mutex_t));",
+        "        if (m) {",
+        "            if (recursive) { pthread_mutexattr_t ma; pthread_mutexattr_init(&ma); pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_RECURSIVE); pthread_mutex_init(m, &ma); pthread_mutexattr_destroy(&ma); }",
+        "            else { pthread_mutex_init(m, NULL); }",
+        "            memcpy(guest_slot, &m, sizeof(m));",
+        "        }",
+        "    }",
+        "    pthread_mutex_unlock(&g_janus_mtx_meta);",
+        "    return m;",
+        "}",
         "static uint64_t janus_dlsym_register(void *sym) {",
         "    if (!sym) return 0ull;",
         "    for (uint32_t i = 0u; i < g_janus_dlsym_count && i < 64u; ++i) {",
@@ -294,6 +315,9 @@ def _build_shared_lib_wrapper_c(
         "    if (dst && cap > 0u) dst[(pos < cap) ? pos : (cap - 1u)] = '\\0';",
         "    return (int)pos;",
         "}",
+        "static int janus_sysv_va_format(char *dst, size_t cap, const char *fmt, const janus_x64_cpu_t *c, uint64_t va_ptr) {",
+        "    (void)c; (void)va_ptr; return fmt ? snprintf(dst, cap, \"%s\", fmt) : 0;",
+        "}",
         "static uint64_t janus_msx64_arg(const janus_x64_cpu_t *c, int idx) {",
         "    if (idx == 0) return c->r[X64_RCX];",
         "    if (idx == 1) return c->r[X64_RDX];",
@@ -339,7 +363,7 @@ def _build_shared_lib_wrapper_c(
         else:
             norm = ie.name.lstrip("_").split("@", 1)[0].split("$", 1)[0]
             body = _emit_thunk_case(norm)
-        lines.append(f"        case {ie.index}u: /* {ie.name} */ {{ {body} break; }}")
+        lines.append(f"        case {ie.index}u: /* {ie.name} */ {{\n{body}\n        break; }}")
     lines.extend([
         "        default: c->halted = 1; return;",
         "    }",
@@ -368,6 +392,21 @@ def _build_shared_lib_wrapper_c(
     lines.extend([
         "}",
         "",
+        "static pthread_once_t g_janus_ctors_once = PTHREAD_ONCE_INIT;",
+        "static void janus_lib_run_ctors_once(void) {",
+    ])
+    for ctor_va in driver.init_funcs:
+        lines.extend([
+            "    {",
+            "        janus_x64_cpu_t _c; memset(&_c, 0, sizeof(_c));",
+            "        _c.bus = &g_lib_bus; _c.on_import = janus_lib_on_import;",
+            "        _c.r[X64_RSP] = (uint64_t)(uintptr_t)(g_lib_stack + sizeof(g_lib_stack) - 96u);",
+            f"        {pfx}_call(&_c, 0x{ctor_va:x}ull);",
+            "    }",
+        ])
+    lines.extend([
+        "}",
+        "",
         "static void janus_lib_ensure_thread(void) {",
         "    pthread_once(&g_janus_lib_once, janus_lib_global_init);",
         "    if (!g_lib_tls_ready) {",
@@ -391,7 +430,9 @@ def _build_shared_lib_wrapper_c(
     if harden:
         lines.append("    janus_harden_reset();")
         lines.append("    janus_harden_set_mmio_window(0ull, 0xFFFFFFFFFFFFFFFFull);")
-        lines.append("    janus_harden_set_max_blocks(50000000ull);")
+        lines.append("    janus_harden_set_max_blocks(500000000ull);")
+    if driver.init_funcs:
+        lines.append("    pthread_once(&g_janus_ctors_once, janus_lib_run_ctors_once);")
     lines.extend([
         "}",
         "",
@@ -408,18 +449,22 @@ def _build_shared_lib_wrapper_c(
         if is_win_pe:
             arg_setup = (
                 "    cpu.r[X64_RCX] = a0; cpu.r[X64_RDX] = a1; cpu.r[X64_R8] = a2; cpu.r[X64_R9] = a3;\n"
-                "    (void)a4; (void)a5;\n"
-                "    cpu.r[X64_RSP] = (uint64_t)(uintptr_t)(g_lib_stack + sizeof(g_lib_stack) - 96u);"
+                "    cpu.r[X64_RSP] = (uint64_t)(uintptr_t)(g_lib_stack + sizeof(g_lib_stack) - 96u);\n"
+                "    janus_x64_mem_w64(cpu.bus, cpu.r[X64_RSP] + 32ull, a4);\n"
+                "    janus_x64_mem_w64(cpu.bus, cpu.r[X64_RSP] + 40ull, a5);\n"
+                "    (void)a6; (void)a7;"
             )
         else:
             arg_setup = (
                 "    cpu.r[X64_RDI] = a0; cpu.r[X64_RSI] = a1; cpu.r[X64_RDX] = a2;\n"
                 "    cpu.r[X64_RCX] = a3; cpu.r[X64_R8] = a4; cpu.r[X64_R9] = a5;\n"
-                "    cpu.r[X64_RSP] = (uint64_t)(uintptr_t)(g_lib_stack + sizeof(g_lib_stack) - 64u);"
+                "    cpu.r[X64_RSP] = (uint64_t)(uintptr_t)(g_lib_stack + sizeof(g_lib_stack) - 64u);\n"
+                "    janus_x64_mem_w64(cpu.bus, cpu.r[X64_RSP] + 0ull, a6);\n"
+                "    janus_x64_mem_w64(cpu.bus, cpu.r[X64_RSP] + 8ull, a7);"
             )
         lines.extend([
             "__attribute__((visibility(\"default\")))",
-            f"uint64_t {sym}(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5) {{",
+            f"uint64_t {sym}(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {{",
             "    janus_lib_ensure_thread();",
             "    janus_x64_cpu_t cpu; memset(&cpu, 0, sizeof(cpu));",
             "    cpu.bus = &g_lib_bus; cpu.on_import = janus_lib_on_import;",
@@ -488,7 +533,7 @@ def recompile_userland_library(
     if not sel_exports:
         raise ValueError(f"No liftable code exports discovered in {name}")
 
-    seed_vas = [va for _sym, va in sel_exports]
+    seed_vas = [va for _sym, va in sel_exports] + list(drv.init_funcs)
     c_units: List[Path] = []
     if sharded:
         lift, files = lift_x64_sharded(
@@ -512,6 +557,15 @@ def recompile_userland_library(
     c_units.append(wrap_p)
 
     mt_defs = ["-DJANUS_X64_THREAD_LOCAL=1", "-DJANUS_X64_ATOMIC_LOCK=1"]
+    _imp_norms = {imp.name.lstrip("_").split("@", 1)[0].split("$", 1)[0] for imp in drv.imports}
+    _uses_zlib = bool(_imp_norms & {
+        "deflateInit2_", "deflate", "deflateEnd", "deflateReset",
+        "inflateInit2_", "inflate", "inflateEnd", "inflateReset", "inflateReset2", "crc32",
+    })
+    _extra_libs = ["-lm"]
+    if _uses_zlib:
+        mt_defs.append("-DJANUS_HAS_ZLIB=1")
+        _extra_libs.append("-lz")
     if target_os == "macos_arm64":
         out_lib = out_p / f"lib{pfx}_arm64.dylib"
         cc = _find_host_arm64_clang()
@@ -523,7 +577,7 @@ def recompile_userland_library(
                     [cc, "-arch", "arm64", "-fPIC", "-O2", "-pthread", "-I", str(out_p),
                      "-Wno-unused-function", "-Wno-unused-variable", "-Wno-unused-const-variable",
                      *mt_defs, "-c", str(src), "-o", str(obj)],
-                    capture_output=True, text=True, timeout=120,
+                    capture_output=True, text=True, timeout=180,
                 )
                 if p.returncode != 0:
                     raise RuntimeError(f"dylib shard compile failed ({src.name}):\n{p.stderr[-1200:]}")
@@ -531,8 +585,8 @@ def recompile_userland_library(
             with ThreadPoolExecutor(max_workers=min(4, len(c_units))) as ex:
                 objs = list(ex.map(_c1, c_units))
             cp = subprocess.run(
-                [cc, "-arch", "arm64", "-dynamiclib", "-O2", "-pthread", *[str(o) for o in objs], "-lm", "-o", str(out_lib)],
-                capture_output=True, text=True, timeout=120,
+                [cc, "-arch", "arm64", "-dynamiclib", "-O2", "-pthread", *[str(o) for o in objs], *_extra_libs, "-o", str(out_lib)],
+                capture_output=True, text=True, timeout=180,
             )
         else:
             cp = subprocess.run(
@@ -540,9 +594,9 @@ def recompile_userland_library(
                     cc, "-arch", "arm64", "-dynamiclib", "-O2", "-pthread",
                     "-I", str(out_p),
                     "-Wno-unused-function", "-Wno-unused-variable", "-Wno-unused-const-variable",
-                    *mt_defs, str(wrap_p), "-lm", "-o", str(out_lib),
+                    *mt_defs, str(wrap_p), *_extra_libs, "-o", str(out_lib),
                 ],
-                capture_output=True, text=True, timeout=120,
+                capture_output=True, text=True, timeout=180,
             )
         if cp.returncode != 0:
             raise RuntimeError(f"Native ARM64 dylib compile failed:\n{cp.stderr[-1200:]}")

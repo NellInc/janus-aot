@@ -2518,7 +2518,7 @@ def test_pass31_packaging_web_ui_js_syntax_and_proxy_service(tmp_path: Path, mon
 
     pkg_dir = Path(__file__).resolve().parent.parent
     pyproject_txt = (pkg_dir / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "0.45.0"' in pyproject_txt
+    assert 'version = "0.46.0"' in pyproject_txt
     assert 'license = "Apache-2.0"' in pyproject_txt
 
     srv = create_converter_server(host="127.0.0.1", port=0, work_dir=tmp_path / "ui_p31", quiet=True)
@@ -2589,7 +2589,7 @@ def test_pass32_benchmarks_technical_report_and_cli_wiring(tmp_path: Path, monke
     tech_rep = pkg_dir / "TECHNICAL_REPORT.md"
     assert tech_rep.is_file()
     tr_txt = tech_rep.read_text(encoding="utf-8")
-    assert "JANUS-AOT Technical Report (v0.45.0)" in tr_txt
+    assert "JANUS-AOT Technical Report (v0.46.0)" in tr_txt
     assert "\u2014" not in tr_txt and "\u2013" not in tr_txt
 
     rep = verify_pass32_benchmarks_and_repro()
@@ -2774,7 +2774,7 @@ def test_pass39_release_packaging_docker_and_ci(tmp_path: Path, monkeypatch):
     rep = verify_pass39_release_packaging()
     assert rep["passed"] is True, rep
     assert rep["warning_free_build"] is True and rep["venv_install_verified"] is True
-    assert rep["installed_version_matches"] is True and rep["version"] == "0.45.0"
+    assert rep["installed_version_matches"] is True and rep["version"] == "0.46.0"
     assert rep["dockerfile_valid"] is True and rep["ci_workflow_valid"] is True
     assert rep["oss_docs_present"] is True
     assert rep["sha256sums_verified"] is True and rep["sha256_tamper_control_caught"] is True
@@ -2897,7 +2897,7 @@ def test_pass44_docker_live_build_and_standalone_export(tmp_path: Path, monkeypa
     rep = verify_pass44_docker_and_standalone_release()
     assert rep["passed"] is True, rep
     assert rep["standalone_export"]["passed"] is True
-    assert rep["release_bundle"]["passed"] is True and rep["release_bundle"]["version"] == "0.45.0"
+    assert rep["release_bundle"]["passed"] is True and rep["release_bundle"]["version"] == "0.46.0"
     dk = rep["docker_live_verification"]
     assert dk["built"] is True and dk["cli_catalog_ok"] is True and dk["wasm_test_run_ok"] is True
 
@@ -2987,3 +2987,36 @@ def test_pass48_libzstd_140k_and_sdl2_retro_demo(monkeypatch):
     sdl = rep["sdl2_retro_demo"]
     assert sdl["passed"] is True and sdl["hardened"] is True
     assert sdl["ppm_valid"] is True and sdl["mutation_caught"] is True
+
+
+def test_pass49_libsqlite3_299k_libpng_and_doom(monkeypatch):
+    monkeypatch.setenv("JANUS_NO_ROSETTA", "1")
+    from janus_aot.mega_scale_and_doom_rescue import verify_pass49_libsqlite3_libpng_and_doom
+
+    rep = verify_pass49_libsqlite3_libpng_and_doom()
+    assert rep["passed"] is True, rep
+    sq = rep["libsqlite3_299k"]
+    assert sq["passed"] is True and sq["hardened"] is True and sq["sharded"] is True
+    assert sq["insns"] >= 290000 and sq["exports"] >= 330 and sq["version_number"] == 3048000
+    assert sq["cte_sum_value"] == 710 and sq["mutation_caught"] is True and sq["syntax_error_caught"] is True
+    png = rep["libpng16_30k"]
+    assert png["passed"] is True and png["hardened"] is True and png["sharded"] is True
+    assert png["insns"] >= 30000 and png["version_number"] == 10659
+    assert png["roundtrip_ok"] is True and png["chunk_tamper_caught"] is True
+    doom = rep["doomgeneric_65k"]
+    assert doom["passed"] is True and doom["hardened"] is True and doom["sharded"] is True
+    assert doom["insns"] >= 65000 and doom["ppm_bit_exact"] is True and doom["keystroke_mutation_caught"] is True
+
+
+def test_pass50_second_reality_1993_and_mda_jx10_vst2(monkeypatch):
+    monkeypatch.setenv("JANUS_NO_ROSETTA", "1")
+    from janus_aot.demoscene_and_vst2_synth_rescue import verify_pass50_second_reality_and_mda_jx10
+
+    rep = verify_pass50_second_reality_and_mda_jx10()
+    assert rep["passed"] is True, rep
+    sr = rep["second_reality_1993"]
+    assert sr["passed"] is True and sr["hardened"] is True and sr["sharded"] is True
+    assert sr["insns"] >= 12000 and sr["scenes_bit_exact"] == 6 and sr["mutation_caught"] is True
+    jx = rep["mda_jx10_vst2_1999"]
+    assert jx["passed"] is True and jx["hardened"] is True
+    assert jx["insns"] >= 3700 and jx["mono_bit_exact"] is True and jx["poly_rms_match"] is True and jx["mutation_caught"] is True

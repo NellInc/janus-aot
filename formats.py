@@ -162,6 +162,7 @@ class LoadedDriver:
     ne_entry_cs: int = 1
     ne_entry_ip: int = 0
     ne_auto_ds: int = 0
+    init_funcs: List[int] = field(default_factory=list)
 
     def is_code_va(self, va: int) -> bool:
         for sec in self.sections:
@@ -1510,6 +1511,7 @@ def _load_macho(
     _non_exec_text = frozenset({
         "__cstring", "__const", "__unwind_info", "__eh_frame",
         "__gcc_except_tab", "__oslogstring", "__ustring", "__info_plist",
+        "__init_offsets",
     })
     for sname, saddr, ssize, sfoff, sflags, initp, _r1, _r2 in raw_secs:
         va = saddr + rebase
@@ -1583,26 +1585,8 @@ def _load_macho(
             elif sym_t == 0x00 and (n_type & 0x01):  # N_UNDF external
                 _get_or_add_import(sname)
 
-    # Resolve __got / __la_symbol_ptr / __nl_symbol_ptr via LC_DYSYMTAB indirect symbol table
-    if indirectsymoff and nindirectsyms and indirectsymoff + nindirectsyms * 4 <= len(slice_raw):
-        ptr_sz = 8 if is64 else 4
-        for sname, saddr, ssize, _sfoff, sflags, _initp, sres1, _sres2 in raw_secs:
-            stype = sflags & 0xFF
-            if stype not in (0x06, 0x07):  # S_NON_LAZY_SYMBOL_POINTERS, S_LAZY_SYMBOL_POINTERS
-                continue
-            nptrs = ssize // ptr_sz
-            for pi in range(nptrs):
-                ind_i = sres1 + pi
-                if ind_i >= nindirectsyms:
-                    break
-                sym_i = struct.unpack_from(f"{endian}I", slice_raw, indirectsymoff + ind_i * 4)[0]
-                if sym_i in (0x80000000, 0x40000000, 0xC0000000):  # INDIRECT_SYMBOL_LOCAL/ABS
-                    continue
-                ext_name = sym_names_by_idx.get(sym_i)
-                if ext_name:
-                    _get_or_add_import(ext_name, slot_va=(saddr + rebase + pi * ptr_sz))
-
-    # Decode LC_DYLD_CHAINED_FIXUPS for internal rebases (C++ vtables, static tables) & external binds
+    # Decode LC_DYLD_CHAINED_FIXUPS FIRST on pristine image bytes (before LC_DYSYMTAB writes synthetic handles
+    # that would otherwise clobber chained-fixup next-offset/ordinal bits in __got / __la_symbol_ptr).
     text_seg_vmaddr = next((vm for sn, vm, _vs, _fo in raw_segs if sn == "__TEXT"), image_base) + rebase
     if is64 and chained_fixups_off and chained_fixups_sz >= 28 and chained_fixups_off + chained_fixups_sz <= len(slice_raw):
         cf_base = chained_fixups_off
@@ -1677,6 +1661,28 @@ def _load_macho(
                                 break
                             cur_va += nxt * 4
 
+    # Resolve any remaining __got / __la_symbol_ptr / __nl_symbol_ptr slots via LC_DYSYMTAB indirect symbol table
+    if indirectsymoff and nindirectsyms and indirectsymoff + nindirectsyms * 4 <= len(slice_raw):
+        ptr_sz = 8 if is64 else 4
+        for sname, saddr, ssize, _sfoff, sflags, _initp, sres1, _sres2 in raw_secs:
+            stype = sflags & 0xFF
+            if stype not in (0x06, 0x07):  # S_NON_LAZY_SYMBOL_POINTERS, S_LAZY_SYMBOL_POINTERS
+                continue
+            nptrs = ssize // ptr_sz
+            for pi in range(nptrs):
+                slot_va = saddr + rebase + pi * ptr_sz
+                if slot_va in iat_by_va:
+                    continue
+                ind_i = sres1 + pi
+                if ind_i >= nindirectsyms:
+                    break
+                sym_i = struct.unpack_from(f"{endian}I", slice_raw, indirectsymoff + ind_i * 4)[0]
+                if sym_i in (0x80000000, 0x40000000, 0xC0000000):  # INDIRECT_SYMBOL_LOCAL/ABS
+                    continue
+                ext_name = sym_names_by_idx.get(sym_i)
+                if ext_name:
+                    _get_or_add_import(ext_name, slot_va=slot_va)
+
     # Decode LC_FUNCTION_STARTS ULEB128 table so static callbacks & C++ methods are seeded automatically
     if func_starts_off and func_starts_sz and func_starts_off + func_starts_sz <= len(slice_raw):
         fs_pos = func_starts_off
@@ -1699,6 +1705,31 @@ def _load_macho(
             cur_fn += delta
             if _va_is_exec(cur_fn):
                 reloc_targets.add(cur_fn)
+
+    # Collect C++ static constructors from __TEXT,__init_offsets (S_INIT_FUNC_OFFSETS=0x16)
+    # and __DATA*,__mod_init_func (S_MOD_INIT_FUNC_POINTERS=0x09) after chained fixups.
+    init_funcs: List[int] = []
+    for sname, saddr, ssize, _sfoff, sflags, _initp, _r1, _r2 in raw_secs:
+        stype = sflags & 0xFF
+        va = saddr + rebase
+        dst = va - image_base
+        if dst < 0 or dst + ssize > len(img):
+            continue
+        if sname == "__init_offsets" or stype == 0x16:
+            for p in range(0, ssize - 3, 4):
+                rel_off = struct.unpack_from(f"{endian}I", img, dst + p)[0]
+                fn_va = text_seg_vmaddr + rel_off
+                if _va_is_exec(fn_va):
+                    init_funcs.append(fn_va)
+                    reloc_targets.add(fn_va)
+        elif sname == "__mod_init_func" or stype == 0x09:
+            ptr_sz = 8 if is64 else 4
+            fmt_ch = "Q" if is64 else "I"
+            for p in range(0, ssize - (ptr_sz - 1), ptr_sz):
+                fn_va = struct.unpack_from(f"{endian}{fmt_ch}", img, dst + p)[0]
+                if _va_is_exec(fn_va):
+                    init_funcs.append(fn_va)
+                    reloc_targets.add(fn_va)
 
     entry_va = None
     for cand in ("DriverEntry", "janus_macos_driver_entry", "kmod_start", "start", "main"):
@@ -1728,6 +1759,7 @@ def _load_macho(
         iat_by_va=iat_by_va,
         exports=exports,
         reloc_targets=reloc_targets,
+        init_funcs=init_funcs,
     )
 
 

@@ -187,6 +187,33 @@ static uint64_t g_janus_elf_init_sp[256] __attribute__((aligned(16)));
 static void *g_janus_dlsym_slots[64];
 static uint32_t g_janus_dlsym_count = 0u;
 
+static pthread_mutex_t g_janus_mtx_meta = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t *janus_get_host_mutex(void *guest_slot, int recursive) {
+    if (!guest_slot) return NULL;
+    pthread_mutex_t *m = NULL;
+    memcpy(&m, guest_slot, sizeof(m));
+    if (m && ((uintptr_t)m >= 0x10000ull)) return m;
+    pthread_mutex_lock(&g_janus_mtx_meta);
+    memcpy(&m, guest_slot, sizeof(m));
+    if (!m || ((uintptr_t)m < 0x10000ull)) {
+        m = (pthread_mutex_t *)calloc(1u, sizeof(pthread_mutex_t));
+        if (m) {
+            if (recursive) {
+                pthread_mutexattr_t ma;
+                pthread_mutexattr_init(&ma);
+                pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_RECURSIVE);
+                pthread_mutex_init(m, &ma);
+                pthread_mutexattr_destroy(&ma);
+            } else {
+                pthread_mutex_init(m, NULL);
+            }
+            memcpy(guest_slot, &m, sizeof(m));
+        }
+    }
+    pthread_mutex_unlock(&g_janus_mtx_meta);
+    return m;
+}
+
 static uint64_t janus_dlsym_register(void *sym) {
     if (!sym) return 0ull;
     for (uint32_t i = 0u; i < g_janus_dlsym_count && i < 64u; ++i) {
@@ -305,7 +332,7 @@ static int janus_run_main_va(uint64_t main_va, int argc, char **argv) {{
     return (int)(int32_t)mcpu.r[X64_RAX];
 }}
 
-/* Clean-room headless SDL2 software-framebuffer + PCM audio bridge (Pass 48B) */
+/* Clean-room headless SDL2 software-framebuffer + PCM audio bridge (Passes 48B & 49B) */
 typedef struct {{
     int inited;
     int w, h;
@@ -315,8 +342,10 @@ typedef struct {{
     uint64_t audio_bytes;
     uint64_t audio_fnv;
     uint32_t *pixels;
+    uint32_t key_idx;
+    int key_stage;
 }} janus_sdl2_state_t;
-static janus_sdl2_state_t g_janus_sdl = {{ 0, 0, 0, 0u, 0u, 14695981039346656037ull, 0ull, 14695981039346656037ull, NULL }};
+static janus_sdl2_state_t g_janus_sdl = {{ 0, 0, 0, 0u, 0u, 14695981039346656037ull, 0ull, 14695981039346656037ull, NULL, 0u, 0 }};
 
 static void janus_sdl_hash_bytes(uint64_t *h, const uint8_t *p, size_t n) {{
     uint64_t v = *h;
@@ -337,6 +366,68 @@ static void janus_sdl_maybe_dump_ppm(void) {{
         fwrite(rgb, 1, 3, fp);
     }}
     fclose(fp);
+}}
+
+static void janus_sdl_finish_and_report(void) {{
+    janus_sdl_maybe_dump_ppm();
+    if (getenv("JANUS_SDL_REPORT")) {{
+        fprintf(stdout, "JANUS_SDL2_SUMMARY w=%d h=%d frames=%u fb_fnv=%016llx audio_bytes=%llu audio_fnv=%016llx\\n",
+            g_janus_sdl.w, g_janus_sdl.h, g_janus_sdl.frames_presented,
+            (unsigned long long)g_janus_sdl.fb_fnv, (unsigned long long)g_janus_sdl.audio_bytes,
+            (unsigned long long)g_janus_sdl.audio_fnv);
+        fflush(stdout);
+    }}
+}}
+
+/* Deterministic headless SDL_PollEvent feeder (supports JANUS_SDL_KEYS="frame:keycode,..." + JANUS_SDL_MAX_FRAMES) */
+static int janus_sdl_poll_event(uint8_t *ev_buf) {{
+    if (!ev_buf) return 0;
+    const char *keys_env = getenv("JANUS_SDL_KEYS");
+    if (keys_env && keys_env[0]) {{
+        const char *p = keys_env;
+        uint32_t idx = 0u;
+        while (*p) {{
+            while (*p == ',' || *p == ' ') p++;
+            if (!*p) break;
+            char *ep1 = NULL, *ep2 = NULL;
+            unsigned long fnum = strtoul(p, &ep1, 0);
+            if (!ep1 || *ep1 != ':') break;
+            unsigned long kcode = strtoul(ep1 + 1, &ep2, 0);
+            p = ep2 ? ep2 : (ep1 + 1);
+            if (idx == g_janus_sdl.key_idx) {{
+                if (g_janus_sdl.frames_presented >= (uint32_t)fnum && g_janus_sdl.key_stage == 0) {{
+                    memset(ev_buf, 0, 56u);
+                    uint32_t ty = 0x300u; /* SDL_KEYDOWN */
+                    uint32_t sym = (uint32_t)kcode;
+                    memcpy(ev_buf + 0, &ty, 4u);
+                    memcpy(ev_buf + 16, &sym, 4u);
+                    g_janus_sdl.key_stage = 1;
+                    return 1;
+                }}
+                if (g_janus_sdl.frames_presented >= (uint32_t)fnum + 1u && g_janus_sdl.key_stage == 1) {{
+                    memset(ev_buf, 0, 56u);
+                    uint32_t ty = 0x301u; /* SDL_KEYUP */
+                    uint32_t sym = (uint32_t)kcode;
+                    memcpy(ev_buf + 0, &ty, 4u);
+                    memcpy(ev_buf + 16, &sym, 4u);
+                    g_janus_sdl.key_stage = 0;
+                    g_janus_sdl.key_idx++;
+                    return 1;
+                }}
+                break;
+            }}
+            idx++;
+        }}
+    }}
+    const char *max_f = getenv("JANUS_SDL_MAX_FRAMES");
+    if (max_f && max_f[0]) {{
+        uint32_t lim = (uint32_t)strtoul(max_f, NULL, 10);
+        if (lim > 0u && g_janus_sdl.frames_presented >= lim) {{
+            janus_sdl_finish_and_report();
+            exit(0);
+        }}
+    }}
+    return 0;
 }}
 
 #ifdef __APPLE__
@@ -526,6 +617,100 @@ static int janus_sysv_vformat(
     if (dst && cap > 0u) {
         dst[(pos < cap) ? pos : (cap - 1u)] = '\0';
     }
+    return (int)pos;
+}
+
+typedef struct {
+    uint32_t gp_offset;
+    uint32_t fp_offset;
+    uint64_t overflow_arg_area;
+    uint64_t reg_save_area;
+} janus_sysv_valist_t;
+
+static uint64_t janus_sysv_va_next_gp(const janus_x64_cpu_t *c, janus_sysv_valist_t *vl) {
+    if (vl->gp_offset <= 40u) {
+        uint64_t v = janus_x64_mem_r64(c->bus, vl->reg_save_area + (uint64_t)vl->gp_offset);
+        vl->gp_offset += 8u;
+        return v;
+    }
+    uint64_t v = janus_x64_mem_r64(c->bus, vl->overflow_arg_area);
+    vl->overflow_arg_area += 8ull;
+    return v;
+}
+
+static double janus_sysv_va_next_fp(const janus_x64_cpu_t *c, janus_sysv_valist_t *vl) {
+    if (vl->fp_offset <= 160u) {
+        uint64_t v = janus_x64_mem_r64(c->bus, vl->reg_save_area + (uint64_t)vl->fp_offset);
+        vl->fp_offset += 16u;
+        return x64_u64_f64(v);
+    }
+    uint64_t v = janus_x64_mem_r64(c->bus, vl->overflow_arg_area);
+    vl->overflow_arg_area += 8ull;
+    return x64_u64_f64(v);
+}
+
+static int janus_sysv_va_format(char *dst, size_t cap, const char *fmt, const janus_x64_cpu_t *c, uint64_t va_ptr) {
+    if (!fmt) return 0;
+    janus_sysv_valist_t *vl_mem = (janus_sysv_valist_t *)janus_u_ptr(va_ptr);
+    if (!vl_mem) return snprintf(dst, cap, "%s", fmt);
+    janus_sysv_valist_t vl = *vl_mem;
+    size_t pos = 0u;
+    const char *p = fmt;
+    while (*p) {
+        if (*p != '%') { if (dst && pos + 1u < cap) dst[pos] = *p; pos++; p++; continue; }
+        p++;
+        if (*p == '%') { if (dst && pos + 1u < cap) dst[pos] = '%'; pos++; p++; continue; }
+        char spec[64]; size_t sp_pos = 0u; spec[sp_pos++] = '%';
+        while (*p && strchr("-+ #0", *p)) { if (sp_pos + 1u < sizeof(spec)) spec[sp_pos++] = *p; p++; }
+        if (*p == '*') {
+            p++; int _w = (int)(int32_t)janus_sysv_va_next_gp(c, &vl);
+            if (sp_pos + 1u < sizeof(spec)) { int _n = snprintf(spec + sp_pos, sizeof(spec) - sp_pos, "%d", _w); if (_n > 0) sp_pos += ((size_t)_n < sizeof(spec) - sp_pos) ? (size_t)_n : (sizeof(spec) - 1u - sp_pos); }
+        } else { while (*p && isdigit((unsigned char)*p)) { if (sp_pos + 1u < sizeof(spec)) spec[sp_pos++] = *p; p++; } }
+        if (*p == '.') {
+            p++;
+            if (*p == '*') {
+                p++; int _pr = (int)(int32_t)janus_sysv_va_next_gp(c, &vl);
+                if (_pr >= 0 && sp_pos + 1u < sizeof(spec)) { spec[sp_pos++] = '.'; int _n = snprintf(spec + sp_pos, sizeof(spec) - sp_pos, "%d", _pr); if (_n > 0) sp_pos += ((size_t)_n < sizeof(spec) - sp_pos) ? (size_t)_n : (sizeof(spec) - 1u - sp_pos); }
+            } else { if (sp_pos + 1u < sizeof(spec)) spec[sp_pos++] = '.'; while (*p && isdigit((unsigned char)*p)) { if (sp_pos + 1u < sizeof(spec)) spec[sp_pos++] = *p; p++; } }
+        }
+        int lcnt = 0, is_z = 0;
+        while (*p == 'l') { lcnt++; if (sp_pos + 1u < sizeof(spec)) spec[sp_pos++] = *p; p++; }
+        if (*p == 'q') { lcnt = 2; if (sp_pos + 2u < sizeof(spec)) { spec[sp_pos++] = 'l'; spec[sp_pos++] = 'l'; } p++; }
+        else if (*p == 'z' || *p == 'j' || *p == 't') { is_z = 1; if (sp_pos + 1u < sizeof(spec)) spec[sp_pos++] = *p; p++; }
+        else if (*p == 'h') { while (*p == 'h') { if (sp_pos + 1u < sizeof(spec)) spec[sp_pos++] = *p; p++; } }
+        char conv = *p ? *p++ : '\0';
+        if (conv && sp_pos + 1u < sizeof(spec)) spec[sp_pos++] = conv;
+        spec[(sp_pos < sizeof(spec)) ? sp_pos : (sizeof(spec) - 1u)] = '\0';
+        char tmp[512]; int n = 0;
+        if (conv == 'd' || conv == 'i') {
+            uint64_t v = janus_sysv_va_next_gp(c, &vl);
+            if (lcnt >= 2) n = snprintf(tmp, sizeof(tmp), spec, (long long)v);
+            else if (lcnt == 1 || is_z) n = snprintf(tmp, sizeof(tmp), spec, (long)v);
+            else n = snprintf(tmp, sizeof(tmp), spec, (int)(int32_t)v);
+        } else if (conv == 'u' || conv == 'x' || conv == 'X' || conv == 'o') {
+            uint64_t v = janus_sysv_va_next_gp(c, &vl);
+            if (lcnt >= 2) n = snprintf(tmp, sizeof(tmp), spec, (unsigned long long)v);
+            else if (lcnt == 1 || is_z) n = snprintf(tmp, sizeof(tmp), spec, (unsigned long)v);
+            else n = snprintf(tmp, sizeof(tmp), spec, (unsigned int)(uint32_t)v);
+        } else if (conv == 'p') {
+            uint64_t v = janus_sysv_va_next_gp(c, &vl);
+            n = snprintf(tmp, sizeof(tmp), spec, janus_u_ptr(v));
+        } else if (conv == 's') {
+            uint64_t v = janus_sysv_va_next_gp(c, &vl);
+            const char *sp = (const char *)janus_u_ptr(v);
+            n = snprintf(tmp, sizeof(tmp), spec, sp ? sp : "(null)");
+        } else if (conv == 'c') {
+            uint64_t v = janus_sysv_va_next_gp(c, &vl);
+            n = snprintf(tmp, sizeof(tmp), spec, (int)(unsigned char)v);
+        } else if (conv == 'f' || conv == 'F' || conv == 'e' || conv == 'E' || conv == 'g' || conv == 'G') {
+            double dv = janus_sysv_va_next_fp(c, &vl);
+            n = snprintf(tmp, sizeof(tmp), spec, dv);
+        } else { tmp[0] = conv; tmp[1] = '\0'; n = conv ? 1 : 0; }
+        if (n < 0) n = 0;
+        for (int i = 0; i < n; ++i) { if (dst && pos + 1u < cap) dst[pos] = tmp[i]; pos++; }
+    }
+    if (dst && cap > 0u) dst[(pos < cap) ? pos : (cap - 1u)] = '\0';
+    *vl_mem = vl;
     return (int)pos;
 }
 ''')
@@ -931,21 +1116,23 @@ def _emit_thunk_case(norm: str) -> str:
     if norm == "pthread_equal":
         return "c->r[X64_RAX] = (uint64_t)(int64_t)pthread_equal((pthread_t)(uintptr_t)rdi, (pthread_t)(uintptr_t)rsi);"
     if norm == "pthread_mutex_init":
-        return "c->r[X64_RAX] = (uint64_t)(int64_t)pthread_mutex_init((pthread_mutex_t *)janus_u_ptr(rdi), (const pthread_mutexattr_t *)janus_u_ptr(rsi));"
+        return "void *_gs = janus_u_ptr(rdi); if (_gs) { memset(_gs, 0, sizeof(void *)); (void)janus_get_host_mutex(_gs, rsi != 0ull); } c->r[X64_RAX] = 0ull;"
+    if norm in ("pthread_mutexattr_init", "pthread_mutexattr_destroy", "pthread_mutexattr_settype"):
+        return "c->r[X64_RAX] = 0ull;"
     if norm == "pthread_mutex_destroy":
-        return "c->r[X64_RAX] = (uint64_t)(int64_t)pthread_mutex_destroy((pthread_mutex_t *)janus_u_ptr(rdi));"
+        return "void *_gs = janus_u_ptr(rdi); if (_gs) { pthread_mutex_t *_m = NULL; memcpy(&_m, _gs, sizeof(_m)); if (_m && (uintptr_t)_m >= 0x10000ull) { pthread_mutex_destroy(_m); free(_m); } memset(_gs, 0, sizeof(_m)); } c->r[X64_RAX] = 0ull;"
     if norm == "pthread_mutex_lock":
-        return "c->r[X64_RAX] = (uint64_t)(int64_t)pthread_mutex_lock((pthread_mutex_t *)janus_u_ptr(rdi));"
+        return "pthread_mutex_t *_m = janus_get_host_mutex(janus_u_ptr(rdi), 1); c->r[X64_RAX] = _m ? (uint64_t)(int64_t)pthread_mutex_lock(_m) : 0ull;"
     if norm == "pthread_mutex_trylock":
-        return "c->r[X64_RAX] = (uint64_t)(int64_t)pthread_mutex_trylock((pthread_mutex_t *)janus_u_ptr(rdi));"
+        return "pthread_mutex_t *_m = janus_get_host_mutex(janus_u_ptr(rdi), 1); c->r[X64_RAX] = _m ? (uint64_t)(int64_t)pthread_mutex_trylock(_m) : 0ull;"
     if norm == "pthread_mutex_unlock":
-        return "c->r[X64_RAX] = (uint64_t)(int64_t)pthread_mutex_unlock((pthread_mutex_t *)janus_u_ptr(rdi));"
+        return "pthread_mutex_t *_m = janus_get_host_mutex(janus_u_ptr(rdi), 1); c->r[X64_RAX] = _m ? (uint64_t)(int64_t)pthread_mutex_unlock(_m) : 0ull;"
     if norm == "pthread_cond_init":
         return "c->r[X64_RAX] = (uint64_t)(int64_t)pthread_cond_init((pthread_cond_t *)janus_u_ptr(rdi), (const pthread_condattr_t *)janus_u_ptr(rsi));"
     if norm == "pthread_cond_destroy":
         return "c->r[X64_RAX] = (uint64_t)(int64_t)pthread_cond_destroy((pthread_cond_t *)janus_u_ptr(rdi));"
     if norm == "pthread_cond_wait":
-        return "c->r[X64_RAX] = (uint64_t)(int64_t)pthread_cond_wait((pthread_cond_t *)janus_u_ptr(rdi), (pthread_mutex_t *)janus_u_ptr(rsi));"
+        return "pthread_mutex_t *_m = janus_get_host_mutex(janus_u_ptr(rsi), 1); c->r[X64_RAX] = _m ? (uint64_t)(int64_t)pthread_cond_wait((pthread_cond_t *)janus_u_ptr(rdi), _m) : 0ull;"
     if norm == "pthread_cond_signal":
         return "c->r[X64_RAX] = (uint64_t)(int64_t)pthread_cond_signal((pthread_cond_t *)janus_u_ptr(rdi));"
     if norm == "pthread_cond_broadcast":
@@ -1151,7 +1338,7 @@ def _emit_thunk_case(norm: str) -> str:
             "exit(1);"
         )
     if norm == "vfprintf":
-        return "c->r[X64_RAX] = 0ull;"
+        return "char _vb[4096]; int _vn = janus_sysv_va_format(_vb, sizeof(_vb), (const char *)janus_u_ptr(rsi), c, rdx); FILE *_vf = (FILE *)janus_u_ptr(rdi); if (_vf && _vn > 0) fwrite(_vb, 1u, (size_t)_vn < sizeof(_vb) ? (size_t)_vn : sizeof(_vb) - 1u, _vf); c->r[X64_RAX] = (uint64_t)(int64_t)_vn;"
     if norm in ("el_init", "el_end", "el_gets", "el_set", "el_source", "history", "history_init", "history_end"):
         return "c->r[X64_RAX] = 0ull;"
     if norm == "collate_lookup_l":
@@ -1457,9 +1644,11 @@ def _emit_thunk_case(norm: str) -> str:
     if norm == "deflateInit2_":
         return (
             "#ifdef JANUS_HAS_ZLIB\n"
+            "z_streamp _zs = (z_streamp)janus_u_ptr(rdi); "
+            "if (_zs) { _zs->zalloc = Z_NULL; _zs->zfree = Z_NULL; _zs->opaque = Z_NULL; } "
             "uint64_t _a7 = janus_x64_mem_r64(c->bus, c->r[X64_RSP] + 8ull); "
             "uint64_t _a8 = janus_x64_mem_r64(c->bus, c->r[X64_RSP] + 16ull); "
-            "c->r[X64_RAX] = (uint64_t)(int64_t)deflateInit2_((z_streamp)janus_u_ptr(rdi), (int)rsi, (int)rdx, (int)rcx, (int)r8, (int)r9, (const char *)janus_u_ptr(_a7), (int)_a8);\n"
+            "c->r[X64_RAX] = (uint64_t)(int64_t)deflateInit2_(_zs, (int)rsi, (int)rdx, (int)rcx, (int)r8, (int)r9, (const char *)janus_u_ptr(_a7), (int)_a8);\n"
             "#else\nc->r[X64_RAX] = (uint64_t)-1;\n#endif"
         )
     if norm == "deflate":
@@ -1475,8 +1664,20 @@ def _emit_thunk_case(norm: str) -> str:
         )
     if norm == "deflateEnd":
         return "#ifdef JANUS_HAS_ZLIB\nc->r[X64_RAX] = (uint64_t)(int64_t)deflateEnd((z_streamp)janus_u_ptr(rdi));\n#else\nc->r[X64_RAX] = 0ull;\n#endif"
+    if norm == "deflateReset":
+        return "#ifdef JANUS_HAS_ZLIB\nc->r[X64_RAX] = (uint64_t)(int64_t)deflateReset((z_streamp)janus_u_ptr(rdi));\n#else\nc->r[X64_RAX] = 0ull;\n#endif"
     if norm == "inflateInit2_":
-        return "#ifdef JANUS_HAS_ZLIB\nc->r[X64_RAX] = (uint64_t)(int64_t)inflateInit2_((z_streamp)janus_u_ptr(rdi), (int)rsi, (const char *)janus_u_ptr(rdx), (int)rcx);\n#else\nc->r[X64_RAX] = (uint64_t)-1;\n#endif"
+        return (
+            "#ifdef JANUS_HAS_ZLIB\n"
+            "z_streamp _zs = (z_streamp)janus_u_ptr(rdi); "
+            "if (_zs) { _zs->zalloc = Z_NULL; _zs->zfree = Z_NULL; _zs->opaque = Z_NULL; } "
+            "c->r[X64_RAX] = (uint64_t)(int64_t)inflateInit2_(_zs, (int)rsi, (const char *)janus_u_ptr(rdx), (int)rcx);\n"
+            "#else\nc->r[X64_RAX] = (uint64_t)-1;\n#endif"
+        )
+    if norm == "inflateReset":
+        return "#ifdef JANUS_HAS_ZLIB\nc->r[X64_RAX] = (uint64_t)(int64_t)inflateReset((z_streamp)janus_u_ptr(rdi));\n#else\nc->r[X64_RAX] = 0ull;\n#endif"
+    if norm == "inflateReset2":
+        return "#ifdef JANUS_HAS_ZLIB\nc->r[X64_RAX] = (uint64_t)(int64_t)inflateReset2((z_streamp)janus_u_ptr(rdi), (int)rsi);\n#else\nc->r[X64_RAX] = 0ull;\n#endif"
     if norm == "inflate":
         return (
             "#ifdef JANUS_HAS_ZLIB\n"
@@ -1501,9 +1702,27 @@ def _emit_thunk_case(norm: str) -> str:
     )
     if norm in _math_unary:
         return f"janus_x64_xmm_lo[0] = x64_f64_u64({norm}(x64_u64_f64(janus_x64_xmm_lo[0])));"
+    _math_unary_f = (
+        "sinf", "cosf", "tanf", "asinf", "acosf", "atanf", "sinhf", "coshf", "tanhf",
+        "expf", "exp2f", "expm1f", "logf", "log2f", "log10f", "log1pf", "sqrtf", "cbrtf",
+        "fabsf", "floorf", "ceilf", "roundf", "truncf", "nearbyintf",
+    )
+    if norm in _math_unary_f:
+        return f"janus_x64_xmm_lo[0] = (uint64_t)x64_f32_u32({norm}(x64_u32_f32((uint32_t)janus_x64_xmm_lo[0])));"
     _math_binary = ("pow", "atan2", "fmod", "remainder", "hypot", "fmin", "fmax", "fdim", "nextafter")
     if norm in _math_binary:
         return f"janus_x64_xmm_lo[0] = x64_f64_u64({norm}(x64_u64_f64(janus_x64_xmm_lo[0]), x64_u64_f64(janus_x64_xmm_lo[1])));"
+    _math_binary_f = ("powf", "atan2f", "fmodf", "remainderf", "hypotf", "fminf", "fmaxf", "fdimf", "nextafterf")
+    if norm in _math_binary_f:
+        return f"janus_x64_xmm_lo[0] = (uint64_t)x64_f32_u32({norm}(x64_u32_f32((uint32_t)janus_x64_xmm_lo[0]), x64_u32_f32((uint32_t)janus_x64_xmm_lo[1])));"
+    if norm in ("lround", "llround"):
+        return "c->r[X64_RAX] = (uint64_t)llround(x64_u64_f64(janus_x64_xmm_lo[0]));"
+    if norm in ("lroundf", "llroundf"):
+        return "c->r[X64_RAX] = (uint64_t)llroundf(x64_u32_f32((uint32_t)janus_x64_xmm_lo[0]));"
+    if norm == "memset_pattern16":
+        return "{ uint8_t *_d = (uint8_t *)janus_u_ptr(rdi); const uint8_t *_p = (const uint8_t *)janus_u_ptr(rsi); if (_d && _p) { for (size_t _i = 0; _i < (size_t)rdx; ++_i) _d[_i] = _p[_i & 15u]; } }"
+    if norm == "ZNSt3__112__next_primeEm":
+        return "{ size_t _n = (size_t)rdi; if (_n <= 2u) _n = 2u; else { if ((_n & 1u) == 0u) _n++; for (;;) { int _ok = 1; for (size_t _k = 3u; _k * _k <= _n; _k += 2u) { if ((_n % _k) == 0u) { _ok = 0; break; } } if (_ok) break; _n += 2u; } } c->r[X64_RAX] = (uint64_t)_n; }"
     if norm == "exp10":
         return "janus_x64_xmm_lo[0] = x64_f64_u64(pow(10.0, x64_u64_f64(janus_x64_xmm_lo[0])));"
     if norm == "drem":
@@ -1575,15 +1794,15 @@ def _emit_thunk_case(norm: str) -> str:
             return "abort();"
         return "c->r[X64_RAX] = 0ull;"
     if norm == "vsnprintf":
-        return "char *_vd = (char *)janus_u_ptr(rdi); const char *_vf = (const char *)janus_u_ptr(rdx); int _vr = snprintf(_vd, (size_t)rsi, \"%s\", _vf ? _vf : \"\"); c->r[X64_RAX] = (uint64_t)(int64_t)_vr;"
+        return "int _vr = janus_sysv_va_format((char *)janus_u_ptr(rdi), (size_t)rsi, (const char *)janus_u_ptr(rdx), c, rcx); c->r[X64_RAX] = (uint64_t)(int64_t)_vr;"
     if norm in (
         "ZSTD_trace_compress_begin", "ZSTD_trace_compress_end",
         "ZSTD_trace_decompress_begin", "ZSTD_trace_decompress_end",
     ):
         return "c->r[X64_RAX] = 0ull;"
-    # Clean-room SDL2 software-framebuffer + PCM audio thunks (Pass 48B)
+    # Clean-room SDL2 software-framebuffer + PCM audio thunks (Passes 48B & 49B)
     if norm == "SDL_Init":
-        return "g_janus_sdl.inited = 1; g_janus_sdl.frames_presented = 0u; g_janus_sdl.ticks_ms = 0u; g_janus_sdl.fb_fnv = 14695981039346656037ull; g_janus_sdl.audio_bytes = 0ull; g_janus_sdl.audio_fnv = 14695981039346656037ull; c->r[X64_RAX] = 0ull;"
+        return "g_janus_sdl.inited = 1; g_janus_sdl.frames_presented = 0u; g_janus_sdl.ticks_ms = 0u; g_janus_sdl.fb_fnv = 14695981039346656037ull; g_janus_sdl.audio_bytes = 0ull; g_janus_sdl.audio_fnv = 14695981039346656037ull; g_janus_sdl.key_idx = 0u; g_janus_sdl.key_stage = 0; c->r[X64_RAX] = 0ull;"
     if norm == "SDL_CreateWindow":
         return "g_janus_sdl.w = (int)(int32_t)rcx; g_janus_sdl.h = (int)(int32_t)r8; if (g_janus_sdl.w <= 0) g_janus_sdl.w = 64; if (g_janus_sdl.h <= 0) g_janus_sdl.h = 64; free(g_janus_sdl.pixels); g_janus_sdl.pixels = (uint32_t *)calloc((size_t)g_janus_sdl.w * (size_t)g_janus_sdl.h, sizeof(uint32_t)); c->r[X64_RAX] = 0x5D100001ull;"
     if norm == "SDL_CreateRenderer":
@@ -1592,22 +1811,50 @@ def _emit_thunk_case(norm: str) -> str:
         return "int _tw = (int)(int32_t)rcx, _th = (int)(int32_t)r8; if (_tw > 0 && _th > 0 && (_tw != g_janus_sdl.w || _th != g_janus_sdl.h)) { g_janus_sdl.w = _tw; g_janus_sdl.h = _th; free(g_janus_sdl.pixels); g_janus_sdl.pixels = (uint32_t *)calloc((size_t)_tw * (size_t)_th, sizeof(uint32_t)); } c->r[X64_RAX] = 0x5D100003ull;"
     if norm == "SDL_UpdateTexture":
         return "const uint8_t *_px = (const uint8_t *)janus_u_ptr(rdx); int _pitch = (int)(int32_t)rcx; if (_px && g_janus_sdl.pixels && g_janus_sdl.w > 0 && g_janus_sdl.h > 0) { size_t _rb = (size_t)g_janus_sdl.w * 4u; for (int _y = 0; _y < g_janus_sdl.h; ++_y) memcpy((uint8_t *)g_janus_sdl.pixels + (size_t)_y * _rb, _px + (size_t)_y * (size_t)_pitch, _rb); } c->r[X64_RAX] = 0ull;"
-    if norm in ("SDL_RenderClear", "SDL_RenderCopy", "SDL_PauseAudioDevice", "SDL_CloseAudioDevice", "SDL_DestroyTexture", "SDL_DestroyRenderer", "SDL_DestroyWindow"):
+    if norm in ("SDL_RenderClear", "SDL_RenderCopy", "SDL_SetWindowTitle", "SDL_PauseAudioDevice", "SDL_CloseAudioDevice", "SDL_DestroyTexture", "SDL_DestroyRenderer", "SDL_DestroyWindow"):
         return "c->r[X64_RAX] = 0ull;"
     if norm == "SDL_RenderPresent":
         return "g_janus_sdl.frames_presented++; if (g_janus_sdl.pixels && g_janus_sdl.w > 0 && g_janus_sdl.h > 0) janus_sdl_hash_bytes(&g_janus_sdl.fb_fnv, (const uint8_t *)g_janus_sdl.pixels, (size_t)g_janus_sdl.w * (size_t)g_janus_sdl.h * 4u); c->r[X64_RAX] = 0ull;"
     if norm == "SDL_PollEvent":
-        return "c->r[X64_RAX] = 0ull;"
+        return "c->r[X64_RAX] = (uint64_t)(uint32_t)janus_sdl_poll_event((uint8_t *)janus_u_ptr(rdi));"
     if norm == "SDL_Delay":
         return "g_janus_sdl.ticks_ms += (uint32_t)rdi; c->r[X64_RAX] = 0ull;"
     if norm == "SDL_GetTicks":
-        return "c->r[X64_RAX] = (uint64_t)g_janus_sdl.ticks_ms;"
+        return "if (getenv(\"JANUS_SDL_AUTO_TICK\")) g_janus_sdl.ticks_ms += 10u; c->r[X64_RAX] = (uint64_t)g_janus_sdl.ticks_ms;"
     if norm == "SDL_OpenAudioDevice":
         return "c->r[X64_RAX] = 2ull;"
     if norm == "SDL_QueueAudio":
         return "const uint8_t *_ab = (const uint8_t *)janus_u_ptr(rsi); uint32_t _al = (uint32_t)rdx; if (_ab && _al > 0u) { g_janus_sdl.audio_bytes += (uint64_t)_al; janus_sdl_hash_bytes(&g_janus_sdl.audio_fnv, _ab, (size_t)_al); } c->r[X64_RAX] = 0ull;"
     if norm == "SDL_Quit":
-        return "janus_sdl_maybe_dump_ppm(); if (getenv(\"JANUS_SDL_REPORT\")) { fprintf(stdout, \"JANUS_SDL2_SUMMARY w=%d h=%d frames=%u fb_fnv=%016llx audio_bytes=%llu audio_fnv=%016llx\\n\", g_janus_sdl.w, g_janus_sdl.h, g_janus_sdl.frames_presented, (unsigned long long)g_janus_sdl.fb_fnv, (unsigned long long)g_janus_sdl.audio_bytes, (unsigned long long)g_janus_sdl.audio_fnv); fflush(stdout); } free(g_janus_sdl.pixels); g_janus_sdl.pixels = NULL; g_janus_sdl.inited = 0; c->r[X64_RAX] = 0ull;"
+        return "janus_sdl_finish_and_report(); free(g_janus_sdl.pixels); g_janus_sdl.pixels = NULL; g_janus_sdl.inited = 0; c->r[X64_RAX] = 0ull;"
+    if norm == "mkdir":
+        return "c->r[X64_RAX] = (uint64_t)(int64_t)mkdir((const char *)janus_u_ptr(rdi), (mode_t)rsi);"
+    if norm == "atof":
+        return "double _av = atof((const char *)janus_u_ptr(rdi)); uint64_t _ab = 0ull; memcpy(&_ab, &_av, 8u); janus_x64_xmm_lo[0] = _ab; c->r[X64_RAX] = 0ull;"
+    if norm == "sscanf":
+        return "c->r[X64_RAX] = (uint64_t)(int64_t)sscanf((const char *)janus_u_ptr(rdi), (const char *)janus_u_ptr(rsi), janus_u_ptr(rdx), janus_u_ptr(rcx), janus_u_ptr(r8), janus_u_ptr(r9));"
+    if norm == "access":
+        return "c->r[X64_RAX] = (uint64_t)(int64_t)access((const char *)janus_u_ptr(rdi), (int)rsi);"
+    if norm == "ftruncate":
+        return "c->r[X64_RAX] = (uint64_t)(int64_t)ftruncate((int)rdi, (off_t)rsi);"
+    if norm == "getcwd":
+        return "char *_gc = getcwd((char *)janus_u_ptr(rdi), (size_t)rsi); c->r[X64_RAX] = janus_host_to_u(_gc);"
+    if norm == "geteuid":
+        return "c->r[X64_RAX] = (uint64_t)geteuid();"
+    if norm == "rmdir":
+        return "c->r[X64_RAX] = (uint64_t)(int64_t)rmdir((const char *)janus_u_ptr(rdi));"
+    if norm == "pwrite":
+        return "c->r[X64_RAX] = (uint64_t)(int64_t)pwrite((int)rdi, janus_u_ptr(rsi), (size_t)rdx, (off_t)rcx);"
+    if norm == "nanosleep":
+        return "c->r[X64_RAX] = (uint64_t)(int64_t)nanosleep((const struct timespec *)janus_u_ptr(rdi), (struct timespec *)janus_u_ptr(rsi));"
+    if norm == "sysconf":
+        return "long _sc = sysconf((int)rdi); c->r[X64_RAX] = (uint64_t)(int64_t)(_sc > 0 ? _sc : 4096l);"
+    if norm == "posix_fallocate":
+        return "c->r[X64_RAX] = (uint64_t)(int64_t)ftruncate((int)rdi, (off_t)(rsi + rdx));"
+    if norm == "mremap":
+        return "errno = ENOSYS; c->r[X64_RAX] = (uint64_t)-1;"
+    if norm == "gmtime":
+        return "struct tm *_gt = gmtime((const time_t *)janus_u_ptr(rdi)); c->r[X64_RAX] = janus_host_to_u(_gt);"
     if norm in _DATA_IMPORT_NAMES:
         return "c->r[X64_RAX] = 0ull;"
     return f'fprintf(stderr, "JANUS_UNIMPLEMENTED_IMPORT {norm}\\n"); c->halted = 1; return;'
@@ -1723,8 +1970,8 @@ def recompile_userland_binary(
     needs_zlib = any(
         nm in (
             "gzdopen", "gzread", "gzwrite", "gzclose", "gzerror",
-            "deflateInit2_", "deflate", "deflateEnd",
-            "inflateInit2_", "inflate", "inflateEnd", "crc32",
+            "deflateInit2_", "deflate", "deflateEnd", "deflateReset",
+            "inflateInit2_", "inflate", "inflateEnd", "inflateReset", "inflateReset2", "crc32",
         )
         for nm in norm_imports
     )
