@@ -3020,3 +3020,15 @@ def test_pass50_second_reality_1993_and_mda_jx10_vst2(monkeypatch):
     jx = rep["mda_jx10_vst2_1999"]
     assert jx["passed"] is True and jx["hardened"] is True
     assert jx["insns"] >= 3700 and jx["mono_bit_exact"] is True and jx["poly_rms_match"] is True and jx["mutation_caught"] is True
+
+
+def test_pass51_farbrausch_ktg_and_v2_synth(monkeypatch):
+    monkeypatch.setenv("JANUS_NO_ROSETTA", "1")
+    from janus_aot.kkrieger_farbrausch_rescue import verify_pass51_farbrausch_ktg_and_v2
+
+    rep = verify_pass51_farbrausch_ktg_and_v2()
+    assert rep["passed"] is True, rep
+    assert rep["hardened"] is True and rep["sharded"] is True
+    assert rep["insns"] >= 13000
+    assert rep["ktg_modes_bit_exact"] == 4 and rep["ktg_mutation_caught"] is True
+    assert rep["v2_all_bit_exact"] is True and rep["v2_mutation_caught"] is True

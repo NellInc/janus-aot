@@ -1715,6 +1715,14 @@ def _emit_thunk_case(norm: str) -> str:
     _math_binary_f = ("powf", "atan2f", "fmodf", "remainderf", "hypotf", "fminf", "fmaxf", "fdimf", "nextafterf")
     if norm in _math_binary_f:
         return f"janus_x64_xmm_lo[0] = (uint64_t)x64_f32_u32({norm}(x64_u32_f32((uint32_t)janus_x64_xmm_lo[0]), x64_u32_f32((uint32_t)janus_x64_xmm_lo[1])));"
+    if norm == "sincosf_stret":
+        return "{ float _a = x64_u32_f32((uint32_t)janus_x64_xmm_lo[0]); janus_x64_xmm_lo[0] = (uint64_t)x64_f32_u32(sinf(_a)) | ((uint64_t)x64_f32_u32(cosf(_a)) << 32); }"
+    if norm == "sincos_stret":
+        return "{ double _a = x64_u64_f64(janus_x64_xmm_lo[0]); janus_x64_xmm_lo[0] = x64_f64_u64(sin(_a)); janus_x64_xmm_lo[1] = x64_f64_u64(cos(_a)); }"
+    if norm == "sincosf":
+        return "{ float _a = x64_u32_f32((uint32_t)janus_x64_xmm_lo[0]); if (rdi) *(float *)janus_u_ptr(rdi) = sinf(_a); if (rsi) *(float *)janus_u_ptr(rsi) = cosf(_a); }"
+    if norm == "sincos":
+        return "{ double _a = x64_u64_f64(janus_x64_xmm_lo[0]); if (rdi) *(double *)janus_u_ptr(rdi) = sin(_a); if (rsi) *(double *)janus_u_ptr(rsi) = cos(_a); }"
     if norm in ("lround", "llround"):
         return "c->r[X64_RAX] = (uint64_t)llround(x64_u64_f64(janus_x64_xmm_lo[0]));"
     if norm in ("lroundf", "llroundf"):

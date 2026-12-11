@@ -193,12 +193,13 @@ janus-aot verify-reversible --which wild_linux_signals
 janus-aot export-standalone --out-dir /tmp/janus_aot_standalone
 janus-aot verify-reversible --which docker_release
 
-# Passes 47, 47B, 48, 49 & 50 (299K-insn libsqlite3, 140.7K-insn libzstd, 65.2K-insn Doom, 30.6K-insn libpng16, 1993 Second Reality, 1999 mdaJX10 VST2, 91.3K-insn liblua+libjq, cross-ISA SDL2, 5/5 Alpine i386, full-CRT MinGW PE)
+# Passes 47, 47B, 48, 49, 50 & 51 (299K-insn libsqlite3, 140.7K-insn libzstd, 65.2K-insn Doom, 30.6K-insn libpng16, 1993 Second Reality, Farbrausch OpenKTG + V2 synth, 1999 mdaJX10 MIT synth, 91.3K-insn liblua+libjq, cross-ISA SDL2, 5/5 Alpine i386, full-CRT MinGW PE)
 janus-aot verify-reversible --which heavyweight_win64
 janus-aot verify-reversible --which wild_32bit
 janus-aot verify-reversible --which codec_sdl2
 janus-aot verify-reversible --which mega_doom
 janus-aot verify-reversible --which demoscene_vst2
+janus-aot verify-reversible --which farbrausch_kkrieger
 
 # Full whole-project verification gate (104 tests)
 python3 -B -m pytest -p no:cacheprovider -v tests/
