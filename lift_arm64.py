@@ -1958,6 +1958,29 @@ def _emit_arm64_insn(
                 stmts.append(f"c->v_lo[{rd}] = _r0; c->v_hi[{rd}] = _r1; }}")
                 return ok([" ".join(stmts)])
 
+        if (word & 0xDFBFFC00) == 0x5E21D800:  # Scalar AdvSIMD SCVTF / UCVTF (Sd, Sn / Dd, Dn)
+            u_bit = (word >> 29) & 1
+            sz_bit = (word >> 22) & 1
+            rn = (word >> 5) & 0x1F
+            rd = word & 0x1F
+            if sz_bit == 0:
+                cast = "(int32_t)" if u_bit == 0 else ""
+                return ok(
+                    [
+                        f"{{ union {{ float f; uint32_t u; }} _u; "
+                        f"_u.f = (float)({cast}(uint32_t)c->v_lo[{rn}]); "
+                        f"c->v_lo[{rd}] = (uint64_t)_u.u; c->v_hi[{rd}] = 0ull; }}"
+                    ]
+                )
+            cast = "(int64_t)" if u_bit == 0 else ""
+            return ok(
+                [
+                    f"{{ union {{ double d; uint64_t u; }} _u; "
+                    f"_u.d = (double)({cast}c->v_lo[{rn}]); "
+                    f"c->v_lo[{rd}] = _u.u; c->v_hi[{rd}] = 0ull; }}"
+                ]
+            )
+
         # 5f-fixed. Fixed-Point Conversion between FP and Integer (SCVTF/UCVTF/FCVTZS/FCVTZU #fbits)
         if (word & 0x5F200000) == 0x1E000000:
             sf = (word >> 31) & 1
@@ -2139,6 +2162,23 @@ def _emit_arm64_insn(
                         f"{{ union {{ double d; uint64_t u; }} _a, _b, _r; "
                         f"_a.u = c->v_lo[{rn}]; _b.u = c->v_lo[{rm}]; "
                         f"_r.d = _a.d {sym} _b.d; c->v_lo[{rd}] = _r.u; c->v_hi[{rd}] = 0ull; }}"
+                    ]
+                )
+
+            if ftype in (0, 1) and opcode == 8:  # FNMUL
+                if ftype == 0:
+                    return ok(
+                        [
+                            f"{{ union {{ float f; uint32_t u; }} _a, _b, _r; "
+                            f"_a.u = (uint32_t)c->v_lo[{rn}]; _b.u = (uint32_t)c->v_lo[{rm}]; "
+                            f"_r.f = -(_a.f * _b.f); c->v_lo[{rd}] = (uint64_t)_r.u; c->v_hi[{rd}] = 0ull; }}"
+                        ]
+                    )
+                return ok(
+                    [
+                        f"{{ union {{ double d; uint64_t u; }} _a, _b, _r; "
+                        f"_a.u = c->v_lo[{rn}]; _b.u = c->v_lo[{rm}]; "
+                        f"_r.d = -(_a.d * _b.d); c->v_lo[{rd}] = _r.u; c->v_hi[{rd}] = 0ull; }}"
                     ]
                 )
 
