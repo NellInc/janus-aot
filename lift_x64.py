@@ -210,6 +210,35 @@ static JANUS_X64_UNUSED double x64_f87_pop(void) {
 static JANUS_X64_UNUSED double *x64_f87_reg(unsigned idx) {
     return &janus_x64_st[(janus_x64_st_top + idx) & 7u];
 }
+static JANUS_X64_UNUSED uint32_t x64_f16_to_f32_bits(uint16_t h) {
+    uint32_t sign = ((uint32_t)(h & 0x8000u)) << 16;
+    uint32_t exp = (uint32_t)((h >> 10) & 0x1Fu);
+    uint32_t mant = (uint32_t)(h & 0x03FFu);
+    if (exp == 0u) {
+        if (mant == 0u) return sign;
+        exp = 1u;
+        while ((mant & 0x0400u) == 0u) { mant <<= 1; exp--; }
+        mant &= 0x03FFu;
+        return sign | ((exp + 112u) << 23) | (mant << 13);
+    }
+    if (exp == 31u) return sign | 0x7F800000u | (mant << 13);
+    return sign | ((exp + 112u) << 23) | (mant << 13);
+}
+static JANUS_X64_UNUSED uint16_t x64_f32_to_f16_bits(uint32_t u) {
+    uint16_t sign = (uint16_t)((u >> 16) & 0x8000u);
+    int32_t exp = (int32_t)((u >> 23) & 0xFFu) - 127 + 15;
+    uint32_t mant = u & 0x007FFFFFu;
+    if (exp <= 0) {
+        if (exp < -10) return sign;
+        mant |= 0x00800000u;
+        uint32_t sh = (uint32_t)(14 - exp);
+        uint32_t r = (mant + (1u << (sh - 1u))) >> sh;
+        return (uint16_t)(sign | (r & 0x03FFu));
+    }
+    if (exp >= 31) return (uint16_t)(sign | 0x7C00u | (mant ? 0x0200u : 0u));
+    uint32_t h = ((uint32_t)exp << 10) | ((mant + 0x00001000u) >> 13);
+    return (uint16_t)(sign | (h & 0x7FFFu));
+}
 static JANUS_X64_UNUSED double x64_f80_to_f64(uint64_t mant, uint16_t se) {
     uint64_t sign = ((uint64_t)(se >> 15) & 1ull) << 63;
     int exp80 = (int)(se & 0x7FFFu);
@@ -2214,16 +2243,36 @@ def _emit_insn_x64(
             lines.append("    " + _op_write64(ins, ops[0], val_e, force_bits=64 if is_q else 32))
         return lines, False
 
-    if mn in ("vbroadcastss", "vbroadcastsd", "vpbroadcastd", "vpbroadcastq") and len(ops) == 2:
+    if mn in ("vbroadcastss", "vbroadcastsd", "vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq") and len(ops) == 2:
         d, is_y = _vec_reg_info(ops[0])
         is_64 = mn in ("vbroadcastsd", "vpbroadcastq")
         if ops[1].type == X.X86_OP_REG:
             s = _xmm_idx(ops[1])
-            src_e = f"janus_x64_xmm_lo[{s}]" if is_64 else f"(uint32_t)janus_x64_xmm_lo[{s}]"
+            if mn == "vpbroadcastb":
+                src_e = f"(uint8_t)janus_x64_xmm_lo[{s}]"
+            elif mn == "vpbroadcastw":
+                src_e = f"(uint16_t)janus_x64_xmm_lo[{s}]"
+            elif is_64:
+                src_e = f"janus_x64_xmm_lo[{s}]"
+            else:
+                src_e = f"(uint32_t)janus_x64_xmm_lo[{s}]"
         else:
             ea = _ea_expr64(ins, ops[1])
-            src_e = f"janus_x64_mem_r64(c->bus, {ea})" if is_64 else f"janus_x64_mem_r32(c->bus, {ea})"
-        if is_64:
+            if mn == "vpbroadcastb":
+                src_e = f"janus_x64_mem_r8(c->bus, {ea})"
+            elif mn == "vpbroadcastw":
+                src_e = f"janus_x64_mem_r16(c->bus, {ea})"
+            elif is_64:
+                src_e = f"janus_x64_mem_r64(c->bus, {ea})"
+            else:
+                src_e = f"janus_x64_mem_r32(c->bus, {ea})"
+        if mn == "vpbroadcastb":
+            hi_set = f"janus_x64_ymm_hi_lo[{d}] = _w; janus_x64_ymm_hi_hi[{d}] = _w;" if is_y else f"janus_x64_ymm_hi_lo[{d}] = 0ull; janus_x64_ymm_hi_hi[{d}] = 0ull;"
+            lines.append(f"    {{ uint64_t _v = (uint64_t)(uint8_t)({src_e}); uint64_t _w = _v * 0x0101010101010101ull; janus_x64_xmm_lo[{d}] = _w; janus_x64_xmm_hi[{d}] = _w; {hi_set} }}")
+        elif mn == "vpbroadcastw":
+            hi_set = f"janus_x64_ymm_hi_lo[{d}] = _w; janus_x64_ymm_hi_hi[{d}] = _w;" if is_y else f"janus_x64_ymm_hi_lo[{d}] = 0ull; janus_x64_ymm_hi_hi[{d}] = 0ull;"
+            lines.append(f"    {{ uint64_t _v = (uint64_t)(uint16_t)({src_e}); uint64_t _w = _v | (_v << 16) | (_v << 32) | (_v << 48); janus_x64_xmm_lo[{d}] = _w; janus_x64_xmm_hi[{d}] = _w; {hi_set} }}")
+        elif is_64:
             hi_set = f"janus_x64_ymm_hi_lo[{d}] = _v; janus_x64_ymm_hi_hi[{d}] = _v;" if is_y else f"janus_x64_ymm_hi_lo[{d}] = 0ull; janus_x64_ymm_hi_hi[{d}] = 0ull;"
             lines.append(f"    {{ uint64_t _v = {src_e}; janus_x64_xmm_lo[{d}] = _v; janus_x64_xmm_hi[{d}] = _v; {hi_set} }}")
         else:
@@ -2372,11 +2421,31 @@ def _emit_insn_x64(
                 )
         return lines, False
 
-    if mn in ("vpaddd", "vpsubd", "vpmulld", "vpaddq", "vpsubq") and len(ops) == 3:
+    if mn in ("vpaddb", "vpsubb", "vpaddw", "vpsubw", "vpmullw", "vpaddd", "vpsubd", "vpmulld", "vpaddq", "vpsubq") and len(ops) == 3:
         d, is_y = _vec_reg_info(ops[0])
         a0, a1, a2, a3 = _read_vec_lanes(ops[1], is_y)
         b0, b1, b2, b3 = _read_vec_lanes(ops[2], is_y)
-        if mn in ("vpaddq", "vpsubq"):
+        if mn in ("vpaddb", "vpsubb"):
+            nq = 4 if is_y else 2
+            sym = "+" if mn == "vpaddb" else "-"
+            lines.append(
+                f"    {{ uint64_t _aw[4]={{{a0},{a1},{a2},{a3}}}, _bw[4]={{{b0},{b1},{b2},{b3}}}; "
+                f"janus_x64_ymm_hi_lo[{d}] = 0ull; janus_x64_ymm_hi_hi[{d}] = 0ull; "
+                f"for (unsigned _q = 0u; _q < {nq}u; ++_q) {{ uint64_t _r = 0ull; "
+                f"for (unsigned _k = 0u; _k < 8u; ++_k) {{ uint8_t _a = (uint8_t)(_aw[_q] >> (_k * 8u)); uint8_t _b = (uint8_t)(_bw[_q] >> (_k * 8u)); "
+                f"_r |= ((uint64_t)(uint8_t)(_a {sym} _b)) << (_k * 8u); }} x64_ymm_w64({d}u, _q, _r); }} }}"
+            )
+        elif mn in ("vpaddw", "vpsubw", "vpmullw"):
+            nq = 4 if is_y else 2
+            sym = {"vpaddw": "+", "vpsubw": "-", "vpmullw": "*"}[mn]
+            lines.append(
+                f"    {{ uint64_t _aw[4]={{{a0},{a1},{a2},{a3}}}, _bw[4]={{{b0},{b1},{b2},{b3}}}; "
+                f"janus_x64_ymm_hi_lo[{d}] = 0ull; janus_x64_ymm_hi_hi[{d}] = 0ull; "
+                f"for (unsigned _q = 0u; _q < {nq}u; ++_q) {{ uint64_t _r = 0ull; "
+                f"for (unsigned _k = 0u; _k < 4u; ++_k) {{ uint16_t _a = (uint16_t)(_aw[_q] >> (_k * 16u)); uint16_t _b = (uint16_t)(_bw[_q] >> (_k * 16u)); "
+                f"_r |= ((uint64_t)(uint16_t)(_a {sym} _b)) << (_k * 16u); }} x64_ymm_w64({d}u, _q, _r); }} }}"
+            )
+        elif mn in ("vpaddq", "vpsubq"):
             nlanes = 4 if is_y else 2
             sym = "+" if mn == "vpaddq" else "-"
             lines.append(
@@ -2629,6 +2698,51 @@ def _emit_insn_x64(
             f"uint32_t _bv = (uint32_t)(_bw[_l >> 1] >> ((_l & 1u) * 32u)); "
             f"x64_ymm_w32({d}u, _l, (({imm}u >> _l) & 1u) ? _bv : _av); }} }}"
         )
+        return lines, False
+
+    if mn == "vcvtph2ps" and len(ops) == 2:
+        d, is_y = _vec_reg_info(ops[0])
+        nl = 8 if is_y else 4
+        if ops[1].type == X.X86_OP_REG:
+            s = _xmm_idx(ops[1])
+            lo_e = f"janus_x64_xmm_lo[{s}]"
+            hi_e = f"janus_x64_xmm_hi[{s}]" if is_y else "0ull"
+        else:
+            ea = _ea_expr64(ins, ops[1])
+            lo_e = f"janus_x64_mem_r64(c->bus, {ea})"
+            hi_e = f"janus_x64_mem_r64(c->bus, ({ea}) + 8ull)" if is_y else "0ull"
+        lines.append(
+            f"    {{ uint64_t _hlo = {lo_e}, _hhi = {hi_e}; "
+            f"janus_x64_ymm_hi_lo[{d}] = 0ull; janus_x64_ymm_hi_hi[{d}] = 0ull; "
+            f"for (unsigned _l = 0u; _l < {nl}u; ++_l) {{ "
+            f"uint16_t _h = (uint16_t)(((_l < 4u) ? _hlo : _hhi) >> ((_l & 3u) * 16u)); "
+            f"x64_ymm_w32({d}u, _l, x64_f16_to_f32_bits(_h)); }} }}"
+        )
+        return lines, False
+
+    if mn == "vcvtps2ph" and len(ops) == 3:
+        s, is_y = _vec_reg_info(ops[1])
+        nl = 8 if is_y else 4
+        if ops[0].type == X.X86_OP_REG:
+            d = _xmm_idx(ops[0])
+            lines.append(
+                f"    {{ uint64_t _olo = 0ull, _ohi = 0ull; "
+                f"for (unsigned _l = 0u; _l < {nl}u; ++_l) {{ "
+                f"uint64_t _h = (uint64_t)x64_f32_to_f16_bits(x64_ymm_r32({s}u, _l)); "
+                f"if (_l < 4u) _olo |= (_h << (_l * 16u)); else _ohi |= (_h << ((_l - 4u) * 16u)); }} "
+                f"janus_x64_xmm_lo[{d}] = _olo; janus_x64_xmm_hi[{d}] = _ohi; "
+                f"janus_x64_ymm_hi_lo[{d}] = 0ull; janus_x64_ymm_hi_hi[{d}] = 0ull; }}"
+            )
+        else:
+            ea = _ea_expr64(ins, ops[0])
+            hi_st = "janus_x64_mem_w64(c->bus, _ea + 8ull, _ohi);" if is_y else ""
+            lines.append(
+                f"    {{ uint64_t _ea = {ea}, _olo = 0ull, _ohi = 0ull; "
+                f"for (unsigned _l = 0u; _l < {nl}u; ++_l) {{ "
+                f"uint64_t _h = (uint64_t)x64_f32_to_f16_bits(x64_ymm_r32({s}u, _l)); "
+                f"if (_l < 4u) _olo |= (_h << (_l * 16u)); else _ohi |= (_h << ((_l - 4u) * 16u)); }} "
+                f"janus_x64_mem_w64(c->bus, _ea, _olo); {hi_st} }}"
+            )
         return lines, False
 
     if mn in ("vcvtdq2ps", "vcvttps2dq", "vcvtps2dq") and len(ops) == 2:
