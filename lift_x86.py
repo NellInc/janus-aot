@@ -1063,12 +1063,12 @@ def _emit_insn_x86(
         lines.append(f"    x86_port_out(c, (uint16_t)({port_e}), (uint32_t)({val_e}), {bits // 8});")
         return lines, False
 
-    # String & Ring-0 String Port I/O ops (string `movsd` has no XMM register operand, unlike SSE2 `movsd`)
+    # String & Ring-0 String Port I/O ops (string `movsd`/`cmpsd` have no XMM register operand, unlike SSE2 `movsd`/`cmpsd`)
     if (mn in ("movsb", "movsw", "stosb", "stosw", "stosd",
-               "lodsb", "lodsw", "lodsd", "cmpsb", "cmpsw", "cmpsd",
+               "lodsb", "lodsw", "lodsd", "cmpsb", "cmpsw",
                "scasb", "scasw", "scasd", "insb", "insw", "insd",
                "outsb", "outsw", "outsd")) or (
-        mn == "movsd" and not any(op.type == X.X86_OP_REG and op.reg in XMM32_REG_MAP for op in ops)
+        mn in ("movsd", "cmpsd") and not any(op.type == X.X86_OP_REG and op.reg in XMM32_REG_MAP for op in ops)
     ):
         sz_char = mn[-1]
         step = {"b": 1, "w": 2, "d": 4}[sz_char]
@@ -1370,6 +1370,35 @@ def _emit_insn_x86(
         sb = _x32_read_sse64(ops[1])
         lines.append(f"    x86_ucomi_flags(c, x86_u64_f64(janus_x86_xmm_lo[{d}]), x86_u64_f64({sb}));")
         return lines, False
+
+    _cmp_preds = {
+        "eq": "(_a == _b)", "lt": "(_a < _b)", "le": "(_a <= _b)",
+        "unord": "((_a != _a) || (_b != _b))", "neq": "(_a != _b)",
+        "nlt": "(!(_a < _b))", "nle": "(!(_a <= _b))", "ord": "((_a == _a) && (_b == _b))",
+    }
+    _cmp_imm_map = ("eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord")
+    if (mn.startswith("cmp") and (mn.endswith("ss") or mn.endswith("sd"))):
+        is_d = mn.endswith("sd")
+        pred_key = mn[3:-2]
+        if pred_key == "" and len(ops) == 3:
+            pred_key = _cmp_imm_map[ops[2].imm & 7]
+        if pred_key in _cmp_preds and len(ops) >= 2:
+            d = _x32_xmm_idx(ops[0])
+            cond = _cmp_preds[pred_key]
+            if is_d:
+                sb = _x32_read_sse64(ops[1])
+                lines.append(
+                    f"    {{ double _a = x86_u64_f64(janus_x86_xmm_lo[{d}]), _b = x86_u64_f64({sb}); "
+                    f"janus_x86_xmm_lo[{d}] = {cond} ? 0xFFFFFFFFFFFFFFFFull : 0ull; }}"
+                )
+            else:
+                sb = _x32_read_sse32(ops[1])
+                lines.append(
+                    f"    {{ float _a = x86_u32_f32((uint32_t)janus_x86_xmm_lo[{d}]), _b = x86_u32_f32({sb}); "
+                    f"uint32_t _m = {cond} ? 0xFFFFFFFFu : 0u; "
+                    f"janus_x86_xmm_lo[{d}] = (janus_x86_xmm_lo[{d}] & 0xFFFFFFFF00000000ull) | (uint64_t)_m; }}"
+                )
+            return lines, False
 
     if mn in ("cvtsi2ss", "cvtsi2sd") and len(ops) == 2:
         d = _x32_xmm_idx(ops[0])

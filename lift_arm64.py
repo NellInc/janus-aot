@@ -2311,6 +2311,128 @@ def _emit_arm64_insn(
                     ]
                 )
 
+        # 5m. Scalar FP Round to Integral: FRINTN(8) / FRINTP(9) / FRINTM(10) / FRINTZ(11) / FRINTA(12)
+        if (word & 0x5F207C00) == 0x1E204000:
+            ftype = (word >> 22) & 0x3
+            opc = (word >> 15) & 0x3F
+            rn = (word >> 5) & 0x1F
+            rd = word & 0x1F
+            if ftype in (0, 1) and opc in (8, 9, 10, 11, 12):
+                if ftype == 0:
+                    if opc == 11:
+                        body_r = "_r.f = _tf;"
+                    elif opc == 10:
+                        body_r = "_r.f = (_a.f < _tf) ? (float)(_t - 1) : _tf;"
+                    elif opc == 9:
+                        body_r = "_r.f = (_a.f > _tf) ? (float)(_t + 1) : _tf;"
+                    elif opc == 12:
+                        body_r = "_r.f = (_a.f >= 0.0f) ? (float)(int32_t)(_a.f + 0.5f) : (float)(int32_t)(_a.f - 0.5f);"
+                    else:
+                        body_r = (
+                            "float _rem = _a.f - _tf; "
+                            "if (_rem > 0.5f) _r.f = (float)(_t + 1); "
+                            "else if (_rem < -0.5f) _r.f = (float)(_t - 1); "
+                            "else if (_rem == 0.5f) _r.f = ((_t & 1) ? (float)(_t + 1) : _tf); "
+                            "else if (_rem == -0.5f) _r.f = ((_t & 1) ? (float)(_t - 1) : _tf); "
+                            "else _r.f = _tf;"
+                        )
+                    return ok([
+                        f"{{ union {{ float f; uint32_t u; }} _a, _r; _a.u = (uint32_t)c->v_lo[{rn}]; "
+                        f"if (!(_a.f == _a.f) || _a.f >= 8388608.0f || _a.f <= -8388608.0f) {{ _r.u = _a.u; }} "
+                        f"else {{ int32_t _t = (int32_t)_a.f; float _tf = (float)_t; {body_r} "
+                        f"if (_r.f == 0.0f) _r.u = _a.u & 0x80000000u; }} "
+                        f"c->v_lo[{rd}] = (uint64_t)_r.u; c->v_hi[{rd}] = 0ull; }}"
+                    ])
+                else:
+                    if opc == 11:
+                        body_r = "_r.d = _td;"
+                    elif opc == 10:
+                        body_r = "_r.d = (_a.d < _td) ? (double)(_t - 1) : _td;"
+                    elif opc == 9:
+                        body_r = "_r.d = (_a.d > _td) ? (double)(_t + 1) : _td;"
+                    elif opc == 12:
+                        body_r = "_r.d = (_a.d >= 0.0) ? (double)(int64_t)(_a.d + 0.5) : (double)(int64_t)(_a.d - 0.5);"
+                    else:
+                        body_r = (
+                            "double _rem = _a.d - _td; "
+                            "if (_rem > 0.5) _r.d = (double)(_t + 1); "
+                            "else if (_rem < -0.5) _r.d = (double)(_t - 1); "
+                            "else if (_rem == 0.5) _r.d = ((_t & 1) ? (double)(_t + 1) : _td); "
+                            "else if (_rem == -0.5) _r.d = ((_t & 1) ? (double)(_t - 1) : _td); "
+                            "else _r.d = _td;"
+                        )
+                    return ok([
+                        f"{{ union {{ double d; uint64_t u; }} _a, _r; _a.u = c->v_lo[{rn}]; "
+                        f"if (!(_a.d == _a.d) || _a.d >= 4503599627370496.0 || _a.d <= -4503599627370496.0) {{ _r.u = _a.u; }} "
+                        f"else {{ int64_t _t = (int64_t)_a.d; double _td = (double)_t; {body_r} "
+                        f"if (_r.d == 0.0) _r.u = _a.u & 0x8000000000000000ull; }} "
+                        f"c->v_lo[{rd}] = _r.u; c->v_hi[{rd}] = 0ull; }}"
+                    ])
+
+        # 5n. Scalar SIMD FP-to-Int with IEEE-754 saturation (zero UB): FCVTZS sD/dD, FCVTZU sD/dD
+        if (word & 0xDFBFFC00) == 0x5EA1B800:
+            is_u = (word >> 29) & 1
+            is_d = (word >> 22) & 1
+            rn = (word >> 5) & 0x1F
+            rd = word & 0x1F
+            if not is_d:
+                if is_u:
+                    conv = "uint32_t _iv = (!(_a.f > 0.0f)) ? 0u : ((_a.f >= 4294967296.0f) ? 0xFFFFFFFFu : (uint32_t)_a.f);"
+                else:
+                    conv = "uint32_t _iv = (!(_a.f == _a.f)) ? 0u : ((_a.f >= 2147483648.0f) ? 0x7FFFFFFFu : ((_a.f <= -2147483648.0f) ? 0x80000000u : (uint32_t)(int32_t)_a.f));"
+                return ok([f"{{ union {{ float f; uint32_t u; }} _a; _a.u = (uint32_t)c->v_lo[{rn}]; {conv} c->v_lo[{rd}] = (uint64_t)_iv; c->v_hi[{rd}] = 0ull; }}"])
+            else:
+                if is_u:
+                    conv = "uint64_t _iv = (!(_a.d > 0.0)) ? 0ull : ((_a.d >= 18446744073709551616.0) ? 0xFFFFFFFFFFFFFFFFull : (uint64_t)_a.d);"
+                else:
+                    conv = "uint64_t _iv = (!(_a.d == _a.d)) ? 0ull : ((_a.d >= 9223372036854775808.0) ? 0x7FFFFFFFFFFFFFFFull : ((_a.d <= -9223372036854775808.0) ? 0x8000000000000000ull : (uint64_t)(int64_t)_a.d));"
+                return ok([f"{{ union {{ double d; uint64_t u; }} _a; _a.u = c->v_lo[{rn}]; {conv} c->v_lo[{rd}] = _iv; c->v_hi[{rd}] = 0ull; }}"])
+
+        # 5o. Advanced SIMD Permute: UZP1(1), TRN1(2), ZIP1(3), UZP2(5), TRN2(6), ZIP2(7)
+        if (word & 0xBF208C00) == 0x0E000800:
+            q = (word >> 30) & 1
+            size = (word >> 22) & 3
+            rm = (word >> 16) & 0x1F
+            op = (word >> 12) & 7
+            rn = (word >> 5) & 0x1F
+            rd = word & 0x1F
+            if op in (1, 2, 3, 5, 6, 7) and not (size == 3 and q == 0):
+                eb = 1 << size
+                nbytes = 16 if q else 8
+                nelem = nbytes // eb
+                part = 1 if op >= 5 else 0
+                # Build element-index mapping: (src_is_rm, src_elem_idx) for each output lane i
+                pairs = []
+                if op in (3, 7):  # ZIP1 / ZIP2
+                    base = (nelem // 2) if part else 0
+                    for i in range(nelem // 2):
+                        pairs.append((0, base + i))
+                        pairs.append((1, base + i))
+                elif op in (1, 5):  # UZP1 / UZP2
+                    for i in range(nelem // 2):
+                        pairs.append((0, 2 * i + part))
+                    for i in range(nelem // 2):
+                        pairs.append((1, 2 * i + part))
+                else:  # TRN1 / TRN2
+                    for i in range(0, nelem, 2):
+                        pairs.append((0, i + part))
+                        pairs.append((1, i + part))
+                lines = [
+                    f"{{ uint8_t _a[16], _b[16], _o[16]; "
+                    f"for (int _k=0;_k<8;_k++) {{ _a[_k]=(uint8_t)(c->v_lo[{rn}]>>(_k*8)); _a[_k+8]=(uint8_t)(c->v_hi[{rn}]>>(_k*8)); "
+                    f"_b[_k]=(uint8_t)(c->v_lo[{rm}]>>(_k*8)); _b[_k+8]=(uint8_t)(c->v_hi[{rm}]>>(_k*8)); _o[_k]=0; _o[_k+8]=0; }}"
+                ]
+                for out_i, (src_m, src_i) in enumerate(pairs):
+                    sv = "_b" if src_m else "_a"
+                    for b in range(eb):
+                        lines.append(f"_o[{out_i * eb + b}] = {sv}[{src_i * eb + b}];")
+                lines.append(
+                    f"uint64_t _lo=0ull, _hi=0ull; "
+                    f"for (int _k=0;_k<8;_k++) {{ _lo |= ((uint64_t)_o[_k])<<(_k*8); _hi |= ((uint64_t)_o[_k+8])<<(_k*8); }} "
+                    f"c->v_lo[{rd}] = _lo; c->v_hi[{rd}] = {('_hi' if q else '0ull')}; }}"
+                )
+                return ok([" ".join(lines)])
+
         return unsupported("SIMD/FP subgroup")
 
     return unsupported("unrecognized AArch64 encoding")
