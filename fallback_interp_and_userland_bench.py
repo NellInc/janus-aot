@@ -213,5 +213,5 @@ def verify_pass35_fallback_and_benchmarks() -> Dict[str, Any]:
             "sharded_compile_s": recomp_sharded.compile_seconds,
             "bit_exact": bench_bit_exact,
         },
-        "passed": bool(strict_fail_closed and fb_ok and budget_caught and sharded_fb_ok and harden_fb_rejected and bench_bit_exact),
+        "passed": bool(strict_fail_closed and fb_ok and budget_caught and sharded_fb_ok and harden_fb_rejected and bench_bit_exact and recomp_sharded.shard_count >= 3),
     }

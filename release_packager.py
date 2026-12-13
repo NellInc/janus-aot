@@ -9,9 +9,13 @@ Clean-room Apache-2.0 implementation. Zero Rosetta (`JANUS_NO_ROSETTA=1`).
 """
 from __future__ import annotations
 
+import errno
 import hashlib
+import os
+import zipfile
+import secrets
 import json
-from pathlib import Path
+import pathlib
 import shutil
 import subprocess
 import sys
@@ -24,7 +28,7 @@ from . import __version__
 _STAGE_EXCLUDE = {"__pycache__", "build", "dist", ".pytest_cache", "tests", ".DS_Store"}
 
 
-def _sha256_file(path: Path) -> str:
+def _sha256_file(path: pathlib.Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(65536), b""):
@@ -33,27 +37,33 @@ def _sha256_file(path: Path) -> str:
 
 
 def build_release_bundle(
-    out_dir: str | Path,
+    out_dir: str | pathlib.Path,
     *,
     verify_venv: bool = True,
-    pkg_dir: str | Path | None = None,
+    pkg_dir: str | pathlib.Path | None = None,
 ) -> Dict[str, Any]:
     """Build warning-free PEP 517 wheel + sdist, SHA256SUMS.txt, and release_manifest.json."""
-    pkg_dir = Path(pkg_dir).resolve() if pkg_dir is not None else Path(__file__).resolve().parent
-    out_p = Path(out_dir)
+    pkg_dir = pathlib.Path(pkg_dir).resolve() if pkg_dir is not None else pathlib.Path(__file__).resolve().parent
+    out_p = pathlib.Path(out_dir).resolve()
     out_p.mkdir(parents=True, exist_ok=True)
+    if any(out_p.glob("janus_aot-*.whl")) or any(out_p.glob("janus_aot-*.tar.gz")) or any(
+        os.path.lexists(out_p / n) for n in ("release_manifest.json", "SHA256SUMS.txt")
+    ):
+        raise FileExistsError("Choose a clean output directory; existing release files are preserved")
 
     with tempfile.TemporaryDirectory(prefix="janus_rel_stage_") as td_str:
-        td = Path(td_str)
+        td = pathlib.Path(td_str)
         stage = td / "pkg_stage"
         stage.mkdir()
         for p in pkg_dir.iterdir():
             if p.name in _STAGE_EXCLUDE or p.name.endswith((".egg-info", ".pyc")):
                 continue
-            if p.is_file():
-                shutil.copy2(p, stage / p.name)
-            elif p.is_dir() and p.name == "ci":
-                shutil.copytree(p, stage / "ci")
+            if p.is_symlink():
+                raise ValueError(f"Linked build input: {p.name}")
+            if p.is_file() and _source_file(p):
+                _stage_file(p, stage / p.name)
+            elif p.is_dir() and (p.name == "ci" or p.name.startswith("fixtures_")):
+                _stage_data(p, stage / p.name)
 
         bproc = subprocess.run(
             [sys.executable, "-B", "-m", "build", "--wheel", "--sdist", "--no-isolation", "--outdir", str(out_p), str(stage)],
@@ -86,28 +96,32 @@ def build_release_bundle(
         sums_path = out_p / "SHA256SUMS.txt"
         sums_path.write_text("\n".join(sum_lines) + "\n", encoding="utf-8")
 
-        venv_ok = True
-        cli_version_ok = True
+        with zipfile.ZipFile(whl) as archive:
+            for p in stage.glob("fixtures_*/**/*"):
+                if p.is_file() and archive.read("janus_aot/" + p.relative_to(stage).as_posix()) != p.read_bytes():
+                    raise RuntimeError(f"Wrong wheel fixture: {p.name}")
+        venv_ok = cli_version_ok = None
         if verify_venv:
             venv_dir = td / "venv"
-            subprocess.run(
-                [sys.executable, "-B", "-m", "venv", "--without-pip", "--system-site-packages", str(venv_dir)],
-                check=True, timeout=60,
-            )
-            py_bin = venv_dir / "bin" / "python"
-            cli_bin = venv_dir / "bin" / "janus-aot"
-            subprocess.run(
-                [str(py_bin), "-B", "-m", "pip", "install", "--no-deps", "--no-build-isolation", str(whl)],
-                check=True, capture_output=True, text=True, timeout=60,
-            )
-            hp = subprocess.run([str(cli_bin), "--help"], capture_output=True, text=True, timeout=60)
-            rp = subprocess.run([str(cli_bin), "recomp-userland", "--help"], capture_output=True, text=True, timeout=60)
-            vp = subprocess.run(
-                [str(venv_dir / "bin" / "python"), "-B", "-c", "import janus_aot; print(janus_aot.__version__)"],
-                capture_output=True, text=True, timeout=60,
-            )
-            venv_ok = (hp.returncode == 0 and "JANUS-AOT" in hp.stdout and rp.returncode == 0)
-            cli_version_ok = (vp.returncode == 0 and vp.stdout.strip() == __version__)
+            env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}}
+
+            def run(*argv):
+                return subprocess.run(argv, cwd=td, env=env, check=True,
+                                      capture_output=True, text=True, timeout=180)
+
+            run(sys.executable, "-I", "-m", "venv", str(venv_dir))
+            win = os.name == "nt"
+            bindir = venv_dir / ("Scripts" if win else "bin")
+            py_bin = str(bindir / ("python.exe" if win else "python"))
+            cli_bin = str(bindir / ("janus-aot.exe" if win else "janus-aot"))
+            run(py_bin, "-I", "-m", "pip", "install", str(whl))
+            run(py_bin, "-I", "-m", "pip", "check")
+            hp = run(cli_bin, "--help")
+            run(cli_bin, "recomp-userland", "--help")
+            run(cli_bin, "lift", "unix_v7_pdp11_aout", "--out", str(td / "lifted.c"))
+            venv_ok = "JANUS-AOT" in hp.stdout and (td / "lifted.c").stat().st_size > 0
+            vp = run(py_bin, "-I", "-c", "import janus_aot; print(janus_aot.__version__)")
+            cli_version_ok = vp.stdout.strip() == __version__
 
     dockerfile_p = pkg_dir / "Dockerfile"
     ci_yaml_p = pkg_dir / "ci" / "github-actions-janus-aot.yml"
@@ -133,6 +147,7 @@ def build_release_bundle(
         "warning_free_build": warning_free,
         "artifacts": artifacts,
         "sha256sums_file": str(sums_path),
+        "install_check": "skipped" if not verify_venv else ("passed" if venv_ok and cli_version_ok else "failed"),
         "venv_install_verified": venv_ok,
         "installed_version_matches": cli_version_ok,
         "dockerfile_valid": dockerfile_ok,
@@ -147,18 +162,18 @@ def build_release_bundle(
 def verify_pass39_release_packaging() -> Dict[str, Any]:
     """Verify Pass 39: full release bundle build (wheel+sdist+SHA256SUMS), venv install, Docker & CI."""
     with tempfile.TemporaryDirectory(prefix="janus_pass39_rel_") as td_str:
-        res = build_release_bundle(Path(td_str) / "dist", verify_venv=True)
+        res = build_release_bundle(pathlib.Path(td_str) / "dist", verify_venv=True)
         # Verify SHA256SUMS.txt matches artifacts on disk (and mutation catches tampering)
-        sums_lines = Path(res["sha256sums_file"]).read_text(encoding="utf-8").strip().splitlines()
+        sums_lines = pathlib.Path(res["sha256sums_file"]).read_text(encoding="utf-8").strip().splitlines()
         digests_match = True
         for ln in sums_lines:
             expected_dig, fname = ln.split("  ", 1)
-            actual_dig = _sha256_file(Path(res["sha256sums_file"]).parent / fname)
+            actual_dig = _sha256_file(pathlib.Path(res["sha256sums_file"]).parent / fname)
             if actual_dig != expected_dig:
                 digests_match = False
         # Tamper 1 byte of wheel copy and confirm digest check fails closed
-        whl_path = Path(res["sha256sums_file"]).parent / res["artifacts"][0]["filename"]
-        tampered = Path(td_str) / "tampered.whl"
+        whl_path = pathlib.Path(res["sha256sums_file"]).parent / res["artifacts"][0]["filename"]
+        tampered = pathlib.Path(td_str) / "tampered.whl"
         tb = bytearray(whl_path.read_bytes())
         tb[-1] ^= 0x01
         tampered.write_bytes(bytes(tb))
@@ -170,27 +185,125 @@ def verify_pass39_release_packaging() -> Dict[str, Any]:
     return res
 
 
-def export_standalone_repo(out_dir: str | Path) -> Dict[str, Any]:
-    """Export a clean, launch-ready standalone `janus-aot` repository directory (no git push / no publish)."""
-    pkg_dir = Path(__file__).resolve().parent
-    dest = Path(out_dir)
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True, exist_ok=True)
+def _source_file(p: pathlib.Path) -> bool:
+    return (p.name in {"LICENSE", "Dockerfile", "pyproject.toml", "CITATION.cff",
+                       ".zenodo.json", "MANIFEST.in", ".dockerignore"}
+            or p.suffix in {".py", ".md"} and not p.name.startswith("."))
 
+
+def _stage_file(src: pathlib.Path, dest: pathlib.Path) -> None:
+    if src.is_symlink() or not src.is_file():
+        raise ValueError(f"Invalid export source: {src.name}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "darwin":
+        # Clone directly rather than starting one cp process per fixture.
+        import ctypes
+        clonefile = ctypes.CDLL(None).clonefile
+        clonefile.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+        clonefile.restype = ctypes.c_int
+        if clonefile(os.fsencode(src), os.fsencode(dest), 0) == 0:
+            return
+    with dest.open("xb") as dst, src.open("rb") as source:
+        shutil.copyfileobj(source, dst)
+    shutil.copystat(src, dest)
+
+
+def _stage_data(src: pathlib.Path, dest: pathlib.Path) -> list[str]:
+    result = []
+    for p in sorted(src.rglob("*")):
+        if p.is_symlink():
+            raise ValueError(f"Refusing linked input: {p.name}")
+        if p.is_file() and "__pycache__" not in p.parts and p.name != ".DS_Store":
+            rel = p.relative_to(src)
+            _stage_file(p, dest / rel)
+            result.append(rel.as_posix())
+    return result
+
+
+class Path(pathlib.WindowsPath if os.name == "nt" else pathlib.PosixPath):
+    """Staging directory whose rename publishes a complete export exclusively."""
+
+    def rename(self, target: str | os.PathLike[str]) -> Path:
+        dest = type(self)(target)
+        if os.name == "nt":
+            # Windows os.rename already refuses any existing destination.
+            os.rename(self, dest)
+            return dest
+
+        # POSIX rename can replace a directory created *after* preflight.
+        # Never fall back to it if libc or the filesystem lacks this feature.
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        src, dst = os.fsencode(self), os.fsencode(dest)
+        if b"\0" in src or b"\0" in dst:
+            raise ValueError("embedded null byte")
+        char_p, int_t, uint_t = ctypes.c_char_p, ctypes.c_int, ctypes.c_uint
+        if sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+            rename = libc.renamex_np
+            rename.argtypes = [char_p, char_p, uint_t]
+            args = (src, dst, 0x4)  # RENAME_EXCL
+        elif sys.platform == "linux" and hasattr(libc, "renameat2"):
+            rename = libc.renameat2
+            rename.argtypes = [int_t, char_p, int_t, char_p, uint_t]
+            args = (-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
+        else:
+            raise OSError(errno.ENOTSUP, "Exclusive directory rename unavailable", str(dest))
+        rename.restype = int_t
+        if rename(*args) != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err), str(dest))
+        return dest
+
+
+def export_standalone_repo(out_dir: str | pathlib.Path) -> Dict[str, Any]:
+    """Reserve a fresh destination, never replace another directory."""
+    pkg_dir = pathlib.Path(__file__).resolve().parent
+    dest = pathlib.Path(out_dir)
+    resolved = dest.resolve()
+    if os.path.lexists(dest) or dest.is_symlink() or dest.exists():
+        raise FileExistsError(f"Export destination already exists: {dest}")
+    if resolved.is_relative_to(pkg_dir) or pkg_dir.is_relative_to(resolved):
+        raise ValueError("Export must be outside the package source")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    staged = Path(tempfile.mkdtemp(dir=dest.parent, prefix=".janus-export-"))
+    promoted = False
+    try:
+        result = _export_files(pkg_dir, staged)
+        if not result["passed"]:
+            raise RuntimeError(f"Missing export inputs: {result['missing_required']}")
+        os.chmod(staged, 0o755)
+        staged.rename(dest)
+        promoted = True
+    finally:
+        if not promoted and staged.exists():
+            shutil.rmtree(staged)
+    result["out_dir"] = str(resolved)
+    return result
+
+
+def _export_files(pkg_dir: pathlib.Path, dest: pathlib.Path) -> Dict[str, Any]:
     exported_files: List[str] = []
     for p in sorted(pkg_dir.iterdir()):
         if p.name in ("__pycache__", "build", "dist", ".pytest_cache", ".DS_Store") or p.name.endswith((".egg-info", ".pyc")):
             continue
-        if p.is_file():
-            shutil.copy2(p, dest / p.name)
+        if p.is_symlink():
+            raise ValueError(f"Refusing linked export input: {p.name}")
+        if p.is_dir() and p.name.startswith("fixtures_"):
+            exported_files.extend(f"{p.name}/{k}" for k in _stage_data(p, dest / p.name))
+        elif p.name == ".github" and (p / "workflows").is_dir():
+            if (p / "workflows").is_symlink():
+                raise ValueError("Refusing linked workflow directory")
+            exported_files.extend(f".github/workflows/{k}" for k in _stage_data(p / "workflows", dest / ".github/workflows"))
+        elif p.is_file() and _source_file(p):
+            _stage_file(p, dest / p.name)
             exported_files.append(p.name)
         elif p.is_dir() and p.name == "tests":
             t_dst = dest / "tests"
             t_dst.mkdir(parents=True, exist_ok=True)
             for tp in sorted(p.iterdir()):
                 if tp.is_file() and not tp.name.endswith(".pyc") and tp.name != ".DS_Store":
-                    shutil.copy2(tp, t_dst / tp.name)
+                    _stage_file(tp, t_dst / tp.name)
                     exported_files.append(f"tests/{tp.name}")
         elif p.is_dir() and p.name == "ci":
             wf_src = p / "github-actions-janus-aot.yml"
@@ -213,7 +326,7 @@ def export_standalone_repo(out_dir: str | Path) -> Dict[str, Any]:
                 if extra_src.is_file():
                     extra_dst = dest / ".github" / "workflows" / extra_dst_name
                     extra_dst.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(extra_src, extra_dst)
+                    _stage_file(extra_src, extra_dst)
                     exported_files.append(f".github/workflows/{extra_dst_name}")
 
     gitignore_txt = (
@@ -320,7 +433,7 @@ def verify_pass44_docker_and_standalone_release() -> Dict[str, Any]:
     """Verify Pass 44: clean standalone export + live `docker build` & in-container CLI/WASM execution."""
     docker_bin = shutil.which("docker")
     with tempfile.TemporaryDirectory(prefix="janus_pass44_rel_") as td_s:
-        td = Path(td_s)
+        td = pathlib.Path(td_s)
         export_dir = td / "janus_aot_standalone"
         exp = export_standalone_repo(export_dir)
         dist_dir = td / "dist_release"
@@ -330,21 +443,27 @@ def verify_pass44_docker_and_standalone_release() -> Dict[str, Any]:
         docker_cli_ok = False
         docker_wasm_ok = False
         docker_error = ""
-        image_tag = f"janus-aot:verify-{__version__}"
+        image_tag = f"janus-aot:verify-{__version__}-{secrets.token_hex(12)}"
+        iid = td / "image-id"
+        image_id = ""
+        removed = False
         if docker_bin:
             try:
                 bp = subprocess.run(
-                    [docker_bin, "build", "-t", image_tag, str(export_dir)],
+                    [docker_bin, "build", "--iidfile", str(iid), "-t", image_tag, str(export_dir)],
                     capture_output=True, text=True, timeout=300,
                 )
                 if bp.returncode == 0:
                     docker_built = True
+                    image_id = iid.read_text().strip()
+                    if not image_id.startswith("sha256:") or len(image_id) != 71:
+                        raise RuntimeError("Docker did not identify a verified image")
                     hp = subprocess.run(
-                        [docker_bin, "run", "--rm", image_tag, "--help"],
+                        [docker_bin, "run", "--rm", image_id, "--help"],
                         capture_output=True, text=True, timeout=60,
                     )
                     cp = subprocess.run(
-                        [docker_bin, "run", "--rm", image_tag, "catalog"],
+                        [docker_bin, "run", "--rm", image_id, "catalog"],
                         capture_output=True, text=True, timeout=60,
                     )
                     docker_cli_ok = (
@@ -352,7 +471,7 @@ def verify_pass44_docker_and_standalone_release() -> Dict[str, Any]:
                         and cp.returncode == 0 and len(json.loads(cp.stdout)["targets"]) >= 144
                     )
                     wp = subprocess.run(
-                        [docker_bin, "run", "--rm", image_tag, "test-run", "unix_v7_pdp11_aout"],
+                        [docker_bin, "run", "--rm", image_id, "test-run", "unix_v7_pdp11_aout"],
                         capture_output=True, text=True, timeout=120,
                     )
                     docker_wasm_ok = (
@@ -363,11 +482,22 @@ def verify_pass44_docker_and_standalone_release() -> Dict[str, Any]:
                 else:
                     docker_error = (bp.stdout + "\n" + bp.stderr)[-1200:]
             finally:
-                subprocess.run([docker_bin, "rmi", "-f", image_tag], capture_output=True, text=True, timeout=30)
+                if docker_built and len(image_id) == 71 and image_id.startswith("sha256:"):
+                    current = subprocess.run(
+                        [docker_bin, "image", "inspect", "--format", "{{.Id}}", image_tag],
+                        capture_output=True, text=True, timeout=30,
+                    )
+                    if current.returncode == 0 and current.stdout.strip() == image_id and image_id:
+                        removed = subprocess.run(
+                            [docker_bin, "image", "rm", image_tag],
+                            capture_output=True, text=True, timeout=30,
+                        ).returncode == 0
+                    if not removed:
+                        docker_error = f"Verify local image ownership and cleanup: {image_tag}"
         else:
             docker_error = "docker binary not installed"
 
-    passed = bool(exp["passed"] and rel["passed"] and docker_built and docker_cli_ok and docker_wasm_ok)
+    passed = bool(exp["passed"] and rel["passed"] and docker_built and docker_cli_ok and docker_wasm_ok and removed)
     return {
         "standalone_export": exp,
         "release_bundle": {
@@ -375,10 +505,12 @@ def verify_pass44_docker_and_standalone_release() -> Dict[str, Any]:
             "version": rel["version"],
             "artifacts": rel["artifacts"],
             "warning_free_build": rel["warning_free_build"],
+            "install_check": rel["install_check"],
             "venv_install_verified": rel["venv_install_verified"],
         },
         "docker_live_verification": {
             "built": docker_built,
+            "tag_removed": removed,
             "cli_catalog_ok": docker_cli_ok,
             "wasm_test_run_ok": docker_wasm_ok,
             "error": docker_error,

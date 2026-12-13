@@ -13,7 +13,7 @@ on:
         default: "v0.46.0"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-binary:
@@ -36,9 +36,28 @@ jobs:
       JANUS_NO_ROSETTA: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Require the checked-out release tag and package version to agree
+        shell: bash
+        env:
+          REQUESTED: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VER="${REQUESTED#v}"
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF" = "refs/tags/v$VER"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python - "$VER" <<'PY'
+          import ast, pathlib, sys, tomllib
+          tree = ast.parse(pathlib.Path("__init__.py").read_text(encoding="utf8"))
+          version, = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "__version__" for t in n.targets)]
+          if sys.argv[1] != version or tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf8"))["project"]["version"] != version:
+              raise SystemExit("Package version does not match tag")
+          PY
       - name: Install JANUS-AOT and PyInstaller
         run: |
           python -m pip install --upgrade pip "setuptools>=77.0" pyinstaller
@@ -62,14 +81,17 @@ jobs:
         shell: bash
         run: |
           BIN="dist/${{ matrix.asset }}${{ matrix.ext }}"
-          "$BIN" --help | grep -q "JANUS-AOT"
-          "$BIN" catalog | python -c 'import json, sys; d=json.load(sys.stdin); assert len(d["targets"])>=144 and len(d["builtins"])>=94; print("OK:", len(d["targets"]), "targets,", len(d["builtins"]), "builtins")'
+          help_text="$("$BIN" --help)"
+          grep -q "JANUS-AOT" <<< "$help_text"
+          "$BIN" catalog | python -c 'import json, sys; d=json.load(sys.stdin); sys.exit(len(d["targets"]) < 144 or len(d["builtins"]) < 94)'
       - uses: actions/upload-artifact@v4
         with:
           name: bin-${{ matrix.asset }}
           path: dist/${{ matrix.asset }}${{ matrix.ext }}
 
   publish-assets:
+    permissions:
+      contents: write
     needs: build-binary
     runs-on: ubuntu-24.04
     steps:
@@ -81,7 +103,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          TAG="$GITHUB_REF_NAME"
           cd all-bins
           chmod +x janus-aot-macos-arm64 janus-aot-linux-x86_64
           sha256sum janus-aot-macos-arm64 janus-aot-linux-x86_64 janus-aot-windows-x86_64.exe > SHA256SUMS-binaries.txt
@@ -91,4 +113,4 @@ jobs:
             janus-aot-linux-x86_64 \
             janus-aot-windows-x86_64.exe \
             SHA256SUMS-binaries.txt \
-            --repo "${{ github.repository }}" --clobber
+            --repo "${{ github.repository }}"

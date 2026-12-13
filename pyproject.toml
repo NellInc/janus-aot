@@ -26,6 +26,9 @@ janus-aot = "janus_aot.cli:main"
 package-dir = { "janus_aot" = "." }
 packages = ["janus_aot"]
 
+[tool.setuptools.package-data]
+janus_aot = ["fixtures_*/*", "fixtures_*/**/*"]
+
 [tool.pytest.ini_options]
 markers = [
     "fast: fast smoke, unit, parser, proxy, UI, userland CLI, and wheel-install tests (<60s)",

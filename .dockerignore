@@ -1,0 +1,14 @@
+# Send only package inputs to the builder. Exclude checkout metadata, local
+# environments, test results and packages left over from earlier builds.
+*
+!*.py
+!LICENSE
+!README.md
+!pyproject.toml
+!fixtures_*
+!fixtures_*/**
+**/.git
+**/.env*
+**/__pycache__
+**/.DS_Store
+**/*.pyc

@@ -21,6 +21,7 @@ Clean-room Apache-2.0 implementation. Zero Rosetta (`JANUS_NO_ROSETTA=1`).
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -175,7 +176,11 @@ def verify_pass40_multithreaded_pthreads_and_atomics() -> Dict[str, Any]:
         for _ in range(5):
             nr = subprocess.run([r_nolock.output_binary], capture_output=True, text=True, timeout=30)
             nolock_sample_out = nr.stdout.strip()
-            if nr.returncode != 0 or nr.stdout.strip() != expected:
+            counts = re.fullmatch(r"JANUS_MT_OK ATOMIC=(\d+) CAS=(\d+) (MUTEX=[0-9a-f]+ JOIN=\d+)", nolock_sample_out)
+            if nr.returncode == 1 and counts and expected.endswith(counts[3]) and (
+                0 < int(counts[1]) <= 200000 and 0 < int(counts[2]) <= 200000
+                and min(int(counts[1]), int(counts[2])) < 200000
+            ):
                 race_lost_updates_observed = True
                 break
 

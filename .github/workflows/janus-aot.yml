@@ -18,6 +18,8 @@ jobs:
       JANUS_NO_ROSETTA: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -36,3 +38,6 @@ jobs:
       - name: Run fast smoke tier
         run: |
           python -B -m pytest -p no:cacheprovider -m fast -v tests/
+      - name: Check compiler semantics, export guards and demo controls
+        run: |
+          python -B -m pytest -p no:cacheprovider -q tests/test_certification_integrity.py tests/test_conversion_contract.py tests/test_recompiler_cpu_contract.py tests/test_recomp_demo_controls.py tests/test_target_selection.py

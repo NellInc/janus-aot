@@ -9,12 +9,13 @@ on:
     inputs:
       tag:
         description: "Release version tag (e.g. 0.46.0)"
-        required: false
-        default: "0.46.0"
+        required: true
 
 permissions:
   contents: read
   packages: write
+
+concurrency: ghcr-${{ github.ref }}
 
 jobs:
   build-and-push:
@@ -22,6 +23,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Enable the multi-platform image store
+        uses: docker/setup-docker-action@v5
+        with:
+          daemon-config: |
+            {"features":{"containerd-snapshotter":true}}
 
       - name: Set up QEMU for multi-arch build
         uses: docker/setup-qemu-action@v3
@@ -29,33 +38,56 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Resolve version tag
+      - name: Require the checked-out release tag and package version to agree
         id: ver
         shell: bash
+        env:
+          REQUESTED: ${{ inputs.tag || github.ref_name }}
         run: |
-          if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            VER="${GITHUB_REF_NAME#v}"
-          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
-            VER="${{ github.event.inputs.tag }}"
-            VER="${VER#v}"
-          else
-            VER=$(python3 -c 'import re, pathlib; m = re.search(r"__version__\s*=\s*\"([^\"]+)\"", pathlib.Path("__init__.py").read_text()); print(m.group(1))')
-          fi
-          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          VER="${REQUESTED#v}"
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF" = "refs/tags/v$VER"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python - "$VER" <<'PY'
+          import ast, pathlib, sys, tomllib
+          tree = ast.parse(pathlib.Path("__init__.py").read_text(encoding="utf8"))
+          version, = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "__version__" for t in n.targets)]
+          if sys.argv[1] != version or tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf8"))["project"]["version"] != version:
+              raise SystemExit("Package version does not match tag")
+          PY
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
 
-      - name: Build and smoke-test native amd64 image before pushing
+      - name: Build both release images once into the runner's local image store
+        id: image
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           load: true
-          tags: janus-aot:smoke
+          tags: |
+            ghcr.io/nellinc/janus-aot:${{ steps.ver.outputs.version }}
+            ghcr.io/nellinc/janus-aot:v${{ steps.ver.outputs.version }}
 
-      - name: Smoke-test container CLI and live WebAssembly runner
+      - name: Verify the loaded index and exercise both platforms before login
+        shell: bash
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          DIGEST: ${{ steps.image.outputs.digest }}
         run: |
-          docker run --rm janus-aot:smoke --help | grep -q "JANUS-AOT"
-          docker run --rm janus-aot:smoke catalog | python3 -c 'import json, sys; d=json.load(sys.stdin); assert len(d["targets"])>=144 and len(d["builtins"])>=94'
-          docker run --rm janus-aot:smoke test-run unix_v7_pdp11_aout | python3 -c 'import json, sys; d=json.load(sys.stdin); assert d["passed"] is True and d["detected_sentinel"]=="JANUS-UNIX-V7-PDP11-1975!"'
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          image="ghcr.io/nellinc/janus-aot"
+          for tag in "$VERSION" "v$VERSION"; do
+            test "$(docker image inspect "$image:$tag" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["Descriptor"]["digest"])')" = "$DIGEST"
+          done
+          for platform in linux/amd64 linux/arm64; do
+            cli=(docker run --rm --network=none --pull=never --platform="$platform" "$image:$VERSION")
+            help_text="$("${cli[@]}" --help)"
+            grep -q "JANUS-AOT" <<< "$help_text"
+            "${cli[@]}" catalog | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(len(d["targets"]) < 144 or len(d["builtins"]) < 94)'
+            "${cli[@]}" test-run unix_v7_pdp11_aout | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(d["passed"] is not True or d["detected_sentinel"] != "JANUS-UNIX-V7-PDP11-1975!")'
+          done
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -64,15 +96,35 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push multi-arch (linux/amd64 + linux/arm64) image to GHCR
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/nellinc/janus-aot:${{ steps.ver.outputs.version }}
-            ghcr.io/nellinc/janus-aot:v${{ steps.ver.outputs.version }}
-            ghcr.io/nellinc/janus-aot:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Promote only the tested index and verify each remote digest
+        shell: bash
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/nellinc/janus-aot"
+          remote_digest() {
+            awk '$1 == "Digest:" && !seen {print $2; seen=1}' <<< "$1"
+          }
+          pending=()
+          for tag in "$VERSION" "v$VERSION"; do
+            ref="$image:$tag"
+            test "$(docker image inspect "$ref" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["Descriptor"]["digest"])')" = "$DIGEST"
+            if status=$(docker buildx imagetools inspect "$ref" 2>&1); then
+              # A retry may find a tag from a partially successful promotion.
+              test "$(remote_digest "$status")" = "$DIGEST" || { echo "Refusing to replace $ref" >&2; exit 1; }
+            else
+              # A missing helper or a different missing reference is not evidence of an unused tag.
+              if [[ "$status" != "ERROR: $ref: not found" && "$status" != "$ref: not found" ]]; then
+                echo "Cannot verify $ref" >&2
+                exit 1
+              fi
+              pending+=("$ref")
+            fi
+          done
+          for ref in "${pending[@]}"; do
+            docker push "$ref"
+            status=$(docker buildx imagetools inspect "$ref")
+            test "$(remote_digest "$status")" = "$DIGEST"
+          done

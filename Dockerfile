@@ -31,6 +31,14 @@ COPY . /opt/janus-aot
 RUN pip install --no-cache-dir --break-system-packages "setuptools>=77.0" \
     && pip install --no-cache-dir --break-system-packages --no-build-isolation --no-deps .
 
+# Exercise the installed package in each final architecture before promotion.
+RUN cd /tmp && janus-aot --help > /dev/null \
+    && janus-aot catalog > janus-catalog.json \
+    && python3 -c 'import json; d=json.load(open("janus-catalog.json")); raise SystemExit(len(d["targets"]) < 144 or len(d["builtins"]) < 94)' \
+    && janus-aot test-run unix_v7_pdp11_aout > janus-check.json \
+    && python3 -c 'import json; d=json.load(open("janus-check.json")); raise SystemExit(d.get("passed") is not True or d.get("detected_sentinel") != "JANUS-UNIX-V7-PDP11-1975!")' \
+    && rm janus-catalog.json janus-check.json
+
 EXPOSE 8765
 ENTRYPOINT ["janus-aot"]
 CMD ["--help"]

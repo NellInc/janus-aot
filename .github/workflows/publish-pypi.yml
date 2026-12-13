@@ -16,18 +16,49 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Require the checked-out release tag and package version to agree
+        shell: bash
+        env:
+          REQUESTED: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VER="${REQUESTED#v}"
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF" = "refs/tags/v$VER"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python - "$VER" <<'PY'
+          import ast, pathlib, sys, tomllib
+          tree = ast.parse(pathlib.Path("__init__.py").read_text(encoding="utf8"))
+          version, = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "__version__" for t in n.targets)]
+          if sys.argv[1] != version or tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf8"))["project"]["version"] != version:
+              raise SystemExit("Package version does not match tag")
+          PY
       - name: Build PEP 517 wheel and sdist
         run: |
           python -m pip install --upgrade pip "setuptools>=77.0" build twine
+          python -m pip install .
           python -m build --outdir dist
-          python -m twine check dist/*
+          (cd dist && sha256sum -- ./*.whl ./*.tar.gz > ../verified-sums)
+          python -m twine check dist/*.whl dist/*.tar.gz
+          for artifact in dist/*.whl dist/*.tar.gz; do
+            python -m venv "$RUNNER_TEMP/smoke-$(basename "$artifact")"
+            bin="$RUNNER_TEMP/smoke-$(basename "$artifact")/bin"
+            "$bin/python" -m pip install "$artifact"
+            "$bin/python" -m pip check
+            (cd "$RUNNER_TEMP" && "$bin/janus-aot" lift unix_v7_pdp11_aout --out "probe-$(basename "$artifact").c")
+          done
+          (cd dist && sha256sum -c ../verified-sums)
       - uses: actions/upload-artifact@v4
         with:
           name: pypi-dist
-          path: dist/
+          path: |
+            dist/
+            verified-sums
 
   publish-pypi:
     needs: build-dist
@@ -42,6 +73,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: pypi-dist
-          path: dist/
+          path: .
+      - name: Verify transferred package bytes
+        run: cd dist && sha256sum -c ../verified-sums
       - name: Publish distributions to PyPI via OIDC Trusted Publishing
         uses: pypa/gh-action-pypi-publish@release/v1
