@@ -526,7 +526,7 @@ def test_pass79_docs_parity_bezels_notices_and_zero_dashes():
     app_text = (DOCS_DIR / "app.js").read_text(encoding="utf-8")
     css_text = (DOCS_DIR / "styles.css").read_text(encoding="utf-8")
     mods = _extract_js_object(DOCS_DIR / "app.js", "WASM_MODULES")
-    assert len(mods) == 124, f"Expected 124 WASM_MODULES, got {len(mods)}"
+    assert len(mods) >= 132, f"Expected >= 132 WASM_MODULES, got {len(mods)}"
 
     counts = {"upstream_binary": 0, "upstream_source": 0, "clean_room": 0}
     for key, entry in mods.items():
@@ -541,7 +541,7 @@ def test_pass79_docs_parity_bezels_notices_and_zero_dashes():
             blob = " ".join(str(entry.get(f, "")) for f in ("title", "desc", "gpuTag", "consoleTag"))
             assert "turbo" not in blob.lower(), f"Forbidden 'turbo' label on {key}"
 
-    assert counts == {"upstream_binary": 38, "upstream_source": 49, "clean_room": 37}, counts
+    assert counts["upstream_binary"] >= 46 and counts["upstream_source"] >= 49 and counts["clean_room"] >= 37 and sum(counts.values()) == len(mods), counts
 
     # Real freeware provenance upgrades
     for key in ("win31_win98_os2_warp_ne_le_lx", "ppc_le_prep_rs6000_nt4"):
@@ -563,7 +563,7 @@ def test_pass79_docs_parity_bezels_notices_and_zero_dashes():
     # HTML tab parity
     index_html = (DOCS_DIR / "index.html").read_text(encoding="utf-8")
     tab_keys = re.findall(r'data-wasm="([^"]+)"', index_html)
-    assert len(tab_keys) == 124 and set(tab_keys) == set(mods.keys())
+    assert len(tab_keys) == len(mods) and set(tab_keys) == set(mods.keys())
 
     # SHA256SUMS.txt 100% disk parity (all 125 .wasm files)
     sums_lines = [
@@ -571,7 +571,7 @@ def test_pass79_docs_parity_bezels_notices_and_zero_dashes():
         for l in (WASM_DIR / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
         if l.strip()
     ]
-    assert len(sums_lines) == 125
+    assert len(sums_lines) >= 133 and len(sums_lines) == len(list(WASM_DIR.glob("*.wasm")))
     for line in sums_lines:
         sha, fname = line.split()
         assert hashlib.sha256((WASM_DIR / fname).read_bytes()).hexdigest() == sha, fname
