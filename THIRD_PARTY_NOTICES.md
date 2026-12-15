@@ -68,7 +68,11 @@ SOFTWARE.
 | `alpine_lua54_upstream.wasm` | Lua `5.4.9` (Copyright (c) 1994-2025 Lua.org, PUC-Rio) | MIT License |
 | `alpine_jq18_upstream.wasm` | `jq 1.8.2` (Copyright (c) Stephen Dolan et al.) | MIT License |
 | `alpine_sqlite3_upstream.wasm` | SQLite `3.54.1` (Hipp, Wyrick & Company, Inc.) | Public Domain |
-| `alpine_riscv64_libz_upstream.wasm` / `alpine_s390x_libz_upstream.wasm` | `zlib` (Jean-loup Gailly and Mark Adler) | zlib License |
+| `alpine_riscv64_libz_upstream.wasm` / `alpine_s390x_libz_upstream.wasm` / `alpine_armv7_libz_upstream.wasm` / `debian_ppc_be_libz_upstream.wasm` / `debian_m68k_libz_upstream.wasm` / `debian_mips_be_libz_upstream.wasm` / `debian_mips_le_libz_upstream.wasm` / `alpine_x86_32_libz_upstream.wasm` / `debian_sparc64_libz_upstream.wasm` / `debian_sparc32_libz_upstream.wasm` / `debian_alpha_libz_upstream.wasm` | `zlib` (Jean-loup Gailly and Mark Adler) across 11 CPU ISAs (Alpine & Debian) | zlib License |
+| `alpine_x64_libbz2_upstream.wasm` | `bzip2` `libbz2 1.0.8` (Julian Seward, Alpine `libbz2-1.0.8-r6`) | bzip2-1.0.6 License |
+| `alpine_x64_liblzma_upstream.wasm` | XZ Utils `liblzma 5.8.5` (Lasse Collin, Igor Pavlov, Alpine `xz-libs-5.8.5-r0`) | 0BSD License |
+| `alpine_bc_cli_upstream.wasm` | GNU `bc 1.08.2` (Philip A. Nelson / GNU Project, Alpine `bc-1.08.2-r1`) | GPL-3.0-or-later |
+| `win64_minisign_x64_upstream.wasm` / `win64_minisign_arm64_upstream.wasm` | `jedisct1/minisign 2.0.1` (Frank Denis, official Windows x64 & ARM64 PE32+) | ISC License |
 | `alpine_gzip_upstream.wasm` | GNU `gzip` (Alpine `gzip.static`) | GPL-3.0-or-later |
 | `m68k_neogeo_skylance.wasm` + `skylance_gfx.bin.gz` | *Sky Lance* (`779-p1.p1`, `779-s1.s1`, `779-c1.c1`, `779-c2.c2`) and *EagleBIOS* (`sp-s2.sp1`, `000-lo.lo`) from `eaglesoftware777/neogeosdk` v1.7.7 (Copyright (c) 2021 eaglesoftware777) | MIT License |
 | `sm83_tobu_tobu_girl.wasm` | *Tobu Tobu Girl* (`tobu.gb`, Simon Larsen / Tangram Games, `SimonLarsen/tobutobugirl`) | MIT License (code) + CC BY 4.0 (art/audio assets) |
@@ -86,7 +90,7 @@ SOFTWARE.
 | `x86_3dfx_voodoo_glide2x.wasm` | Unmodified MIT `prideout/par` (`par_shapes.h`, Philip Rideout) and MIT `zauonlok/renderer` (`maths.c`, Zhou Le) compiled natively to freestanding x86-32 Pentium ELF32 driving 3dfx Glide 2.x SST-1/SST-2 MMIO FIFO (`grGlideInit` through `grBufferSwap`), lifted strictly via `lift_x86_driver` | MIT License + Apache-2.0 |
 | `x64_sdl2_plasma_audio.wasm` | Unmodified Public Domain / MIT `nothings/stb` (`stb_perlin.h`, Sean Barrett), MIT `prideout/par` (`par_shapes.h`), and MIT `zauonlok/renderer` (`maths.c`) compiled to freestanding x86-64 ELF64 calling 19 standard SDL2 video and audio APIs, lifted strictly via `lift_x64_driver` | Public Domain / MIT |
 | `arm64_switch_tegra_maxwell_3d.wasm` | `jserv/tinygl` (Fabrice Bellard's OpenGL 1.1 software rasterizer, 3D Pavilion & Gears) compiled to AArch64 ELF64 & lifted strictly via `lift_arm64_driver` | MIT License |
-| `mips_n64_r4300i_rdp_3d.wasm` | `jserv/tinygl` (Fabrice Bellard's OpenGL 1.1 Z-buffered 3D engine, Floating Island Castle Courtyard) compiled to MIPS32 Big-Endian ELF & lifted strictly via `lift_mips_be_driver` | MIT License |
+| `mips_n64_r4300i_rdp_3d.wasm` | Unmodified CC0-1.0 `drummyfish/Anarch` 3D FPS (`game.h`, `raycastlib.h`, `levels.h`, `images.h`, `palette.h`, `sounds.h`, `constants.h`, `settings.h`, `texts.h`, `smallinput.h`) compiled natively to MIPS32 Big-Endian ELF & lifted strictly via `lift_mips_be_driver` (zero Nintendo 64 IPL/SDK bytes) | CC0-1.0 Universal Public Domain Dedication |
 | `arm32_pocketstation_lcd.wasm` | Sony PocketStation *Tetris* (`tetris.bin`, 6,176 bytes, `Davermouse/tetris-pocketstation`, SHA-256 `f9d26506...`, zero Sony BIOS bytes) lifted strictly via `build_pocketstation_tetris_wasm` (`_discover_pks_arm32_blocks` and `_emit_arm32_insn_c`) | MIT License + 4.4BSD (NetBSD Tetris, reproduced below) |
 | `x64_avx2_f16c_neural_sr_mfg.wasm` | `nothings/stb` `stb_image_resize.h` v0.97 (Sean Barrett & contributors, SHA-256 `6a0e75ad...`) compiled to x86-64 ELF64 & lifted strictly via `lift_x64_driver`, upscaling an animated 80x45 3D Crystal Cathedral scene live 4x to 320x180 | Public Domain / MIT dual-licensed |
 | `ppc_mac_6100_g3_g4_g5.wasm` | Unmodified MIT `jserv/tinygl` (Fabrice Bellard OpenGL 1.1 software rasterizer) compiled to PowerPC 603e 32-bit Big-Endian ELF & lifted strictly via `lift_ppc_be_driver` as a standalone bare-metal Open Firmware booter (zero Apple ROM bytes) | MIT License |
@@ -519,11 +523,11 @@ Eight additional unmodified pre-compiled upstream third-party binaries were lift
 ### Newly Vendored Permissive Upstream Games (`janus_aot/fixtures_p81/`)
 
 - **MIT `loic-laopane/Snes-game` (`coindash.sfc`):**
-  - **Upstream source & binary:** `loic-laopane/Snes-game` (`coindash.sfc` 262,144 B LoROM, `main.asm`, `graphics_data.asm`, `LICENSE`, `README.md`, https://github.com/loic-laopane/Snes-game).
+  - **Upstream source & binary:** `loic-laopane/Snes-game` (`coindash.sfc` 32,768 B LoROM, `main.asm`, `graphics_data.asm`, `LICENSE`, `README.md`, https://github.com/loic-laopane/Snes-game).
   - **License:** MIT License (Loic Laopane).
   - **Used by:** `snes_65c816_mode7_spc700.wasm` (lifted strictly via state-specialized 8/16-bit WDC 65C816 `lift_65c816_driver`, 726 65C816 instructions, 230 basic blocks, 0 unsupported, paired with unmodified MIT `angelo-wf/LakeSnes` `dsp.c` Sony S-DSP audio; zero proprietary Nintendo ROM bytes).
 - **BSD-3-Clause `soiaf/FallingBlocks` (`fallingblocks.tap`):**
-  - **Upstream source & binary:** `soiaf/FallingBlocks` (`fallingblocks.tap` 40,733 B, `fallingblocks.asm`, `license.txt`, `README`, https://github.com/soiaf/FallingBlocks).
+  - **Upstream source & binary:** `soiaf/FallingBlocks` (`fallingblocks.tap` 40,826 B, `fallingblocks.asm`, `license.txt`, `README`, https://github.com/soiaf/FallingBlocks).
   - **License:** BSD-3-Clause License (Peter McQuillan).
   - **Used by:** `z80_zx_spectrum_ula_ay.wasm` (lifted strictly via `lift_z80_driver`, 3,402 Z80 instructions, 1,179 basic blocks, 0 unsupported, with a clean-room 6-call ZX Spectrum ROM bridge and unmodified MIT `digital-sound-antiques/emu2149` AY-3-8912 PSG; zero Sinclair BASIC ROM bytes).
 - **MIT `mdmrk/2048-nds` (`main.c`):**
@@ -533,11 +537,11 @@ Eight additional unmodified pre-compiled upstream third-party binaries were lift
 - **MIT `jeromeberg/paper-psp` (`src/*.c`, `include/*.h`):**
   - **Upstream source:** `jeromeberg/paper-psp` (`game.c`, `bot.c`, `area.c`, `entity.c`, `colors.c`, headers, `LICENSE.txt`, `README.md`, https://github.com/jeromeberg/paper-psp).
   - **License:** MIT License (Jerome Berg).
-  - **Used by:** `mips_psp_allegrex_gu_3d.wasm` (compiled natively to MIPS32 Little-Endian Allegrex ELF32 and lifted strictly via `lift_mips_driver`, 3,294 MIPS32 instructions, 574 basic blocks, 0 unsupported, inside the Pass 80 Sony PSP-1000/3000 handheld shell; zero Sony PSP firmware bytes).
+  - **Used by:** `mips_psp_allegrex_gu_3d.wasm` (compiled natively to MIPS32 Little-Endian Allegrex ELF32 and lifted strictly via `lift_mips_driver`, 3,652 MIPS32 instructions, 637 basic blocks, 0 unsupported, inside the Pass 80 Sony PSP-1000/3000 handheld shell; zero Sony PSP firmware bytes).
 - **CC0-1.0 Public Domain `drummyfish/Anarch` (`game.h`, `raycastlib.h`, `levels.h`, `images.h`, `palette.h`, `sounds.h`, `constants.h`, `settings.h`, `texts.h`, `smallinput.h`):**
   - **Upstream source:** `drummyfish/Anarch` (`LICENSE`, https://codeberg.org/drummyfish/Anarch).
   - **License:** CC0-1.0 Universal Public Domain Dedication (Miloslav Ciz / drummyfish).
-  - **Used by:** `mips_n64_r4300i_rdp_3d.wasm` (compiled natively to MIPS32 Big-Endian ELF32 and lifted strictly via `lift_mips_be_driver`, 17,618 MIPS32 BE instructions, 2,713 basic blocks, 0 unsupported, with N64 RDP 3-point bilinear filtering; zero Nintendo 64 IPL/SDK bytes).
+  - **Used by:** `mips_n64_r4300i_rdp_3d.wasm` (compiled natively to MIPS32 Big-Endian ELF32 and lifted strictly via `lift_mips_be_driver`, 17,940 MIPS32 BE instructions, 2,755 basic blocks, 0 unsupported, with N64 RDP 3-point bilinear filtering; zero Nintendo 64 IPL/SDK bytes).
 - **MIT `OpenSNES` Breakout (`main.c`, `data.asm`):**
   - **Upstream source:** `OpenSNES/opensnes` Breakout example (`main.c`, `data.asm`, `LICENSE`, `README.md`, https://github.com/OpenSNES/opensnes).
   - **License:** MIT License (Ulrich Hecht, Alekmaul, and OpenSNES Contributors).
@@ -545,14 +549,39 @@ Eight additional unmodified pre-compiled upstream third-party binaries were lift
 
 ### Pass 81 Audio, Clinical DSP, Bombe, UX & 3D Filtering Upgrades
 
-- **Sound Blaster AWE32 / AWE64 Gold (`x86_sbawe_32_64_emu8000.wasm`):** Re-voiced EMU8000 chamber and 20-bit S/PDIF orchestral gain staging, balanced moderate stereo RMS across all 4 scores and 3 modes, restored dynamic contrast (`floor/max < 0.25` in rests), zero clipping, and click-free mode/song switching (`maxSeam <= 920`).
-- **TI TMS320 Medical Ultrasound (`tms320_ultrasound_doppler_dsp.wasm`):** Upgraded B-mode sector scan to unmistakable Apical 4-Chamber Cardiac Echocardiogram (72 BPM) and Obstetric Fetal Profile (144 BPM) anatomy with acoustic speckle, BART Color-Flow Doppler, depth ticks, TGC curve, Lead-II ECG, synchronized PW Spectral Doppler waterfall, and TMS320 Q15 MAC/FIR tap inspector.
-- **1940 Turing-Welchman Bombe (`turing_1940_bletchley_bombe.wasm`):** Expanded to 4 historically verified WWII Enigma I/M3 intercepts (1941-07-07 Barbarossa, 1941-03-27 Cape Matapan, 1941-05 Atlantic Weather `WETTERVORHERSAGE`, and 1944-08-06 Operation Luettich / Mortain), each recovering a unique 1/17,576 Bombe stop.
-- **Stage Controls UX & Default AA / Anisotropic Filtering (`docs/index.html`, `docs/styles.css`, `docs/app.js`, software 3D WASMs):** Docked interactive controls directly above the live stage, added `[` / `]` mode-cycling buttons and guarded keyboard shortcuts, collapsed Technical Details by default (`<details>`), enabled WebGL2 MSAA + trilinear mipmapping + up to 16x `EXT_texture_filter_anisotropic` by default on DirectX 4-Way Compare and PS5/PS4/PS3/PS2, and added Xiaolin Wu antialiased edges (`fb_line_aa`) and analytic/grazing-angle anisotropic floor filtering across software-rasterized 3D showcases (PhysX 5.x, Creative 3D Blaster Verite, 3dfx Voodoo 2 SLI, SGI Indy, Sun SPARCstation, Cray-1, and Sega Saturn).
+- **Sound Blaster AWE32 / AWE64 Gold (`x86_sbawe_32_64_emu8000.wasm`):** Boot directly into 4 genuine Public-Domain Mutopia classical `.mid` scores (Mozart Rondo Alla Turca K.331, Bach WTC Prelude No. 1, Beethoven Fur Elise, Chopin Prelude Op. 28 No. 4) through unmodified MIT `tsf.h` + Zlib `tml.h` + `florestan-subset.sf2`, re-voiced across AWE32, AWE64 Gold 20-bit S/PDIF, and EMU8000 resonant SVF modes with balanced stereo RMS, dynamic contrast (`floor/max < 0.25` across all 4 scores), zero steady-state slew clipping, and click-free mode/song/loop crossfades.
+- **TI TMS320 Medical Ultrasound (`tms320_ultrasound_doppler_dsp.wasm`):** Upgraded B-mode sector scan to unmistakable Apical 4-Chamber Cardiac Echocardiogram (72 BPM) and organic 2nd-trimester Obstetric Fetal Profile (144 BPM) anatomy with acoustic speckle, BART Color-Flow Doppler, cm depth scale, TGC curve, Lead-II ECG, synchronized PW Spectral Doppler waterfall, and TMS320 Q15 MAC/FIR tap inspector.
+- **1940 Turing-Welchman Bombe (`turing_1940_bletchley_bombe.wasm`):** Expanded to 4 historically verified WWII Enigma I/M3 intercepts (1941-07-07 Barbarossa, 1941-03-27 Cape Matapan, 1941-05 Atlantic Weather `WETTERVORHERSAGE`, and 1944-08-06 Operation Luettich / Mortain), each recovering a unique 1/17,576 Bombe stop with continuous-phase click-free relay acoustics (`maxSeam <= 250`).
+- **Stage Controls UX & Default AA / Anisotropic Filtering (`docs/index.html`, `docs/styles.css`, `docs/app.js`, software 3D WASMs):** Docked interactive controls directly above the live stage, added `[` / `]` mode-cycling buttons and guarded keyboard shortcuts, collapsed Technical Details by default (`<details>`), enabled WebGL2 MSAA + trilinear mipmapping + up to 16x `EXT_texture_filter_anisotropic` by default on DirectX 4-Way Compare (live `uDetailTex` architectural micro-grain sampling on DX10/11/12 while keeping DX9 era-accurate) and PS5/PS4/PS3/PS2, and added depth-discontinuity silhouette AA, Xiaolin Wu antialiased edges (`fb_line_aa`), and analytic/grazing-angle anisotropic floor filtering across software-rasterized 3D showcases (PhysX 5.x, Creative 3D Blaster Verite, 3dfx Voodoo 2 SLI, SGI Indy, Sun SPARCstation, Cray-1, DEC AlphaStation, HP 9000 PA-RISC, and Sega Saturn).
 
 ---
 
-## 22. Trademarks & Licensing Notes
+## 22. Pass 82 (v0.48.0 / Wave 42): Six Additional Unmodified Upstream Third-Party OS Binaries Across 13 Live Browser WASM CPU ISAs (138 Live Browser Demos / 139 `.wasm` Modules)
+
+Six additional unmodified pre-compiled upstream third-party shared libraries were lifted strictly with zero unsupported instructions, hardened with `--harden`, and compiled with `-mtail-call` into zero-import WebAssembly browser demos (expanding live unmodified upstream OS binary ISA coverage from 9 to 13 CPU ISAs: `x86_64`, `arm64`, `riscv64`, `s390x`, `armv7`, `powerpc_be`, `m68k`, `mips32_be`, `mips32_le`, plus `x86_32`, `sparc64`, `sparc32`, and `alpha_le`):
+
+- **Alpine Linux v3.25 x86-32 (i386) `libz.so.1.4` (`alpine_x86_32_libz_upstream.wasm`, `upstream_binary`):**
+  - **Upstream binary:** Alpine Linux `zlib-1.4-r0.apk` (`x86`, `libz.so.1.4`, 103,808 B, SHA-256 `4dc68fb1d2f6003242a6151c2d26e3582fabc11646190630b8269d03bf3254b1`, https://www.zlib.net/).
+  - **License:** zlib License (Jean-loup Gailly and Mark Adler).
+- **Debian Ports UltraSPARC V9 (`sparc64`) Big-Endian `libz.so.1.3.2` (`debian_sparc64_libz_upstream.wasm`, `upstream_binary`):**
+  - **Upstream binary:** Debian Ports `zlib1g` 1.3.2-4 (`sparc64`, `libz.so.1.3.2`, 1,052,648 B, SHA-256 `6462a516943dcb06b1bf1af72f9a0717bfbd1f054206722d3d154fd803bf30bd`, https://www.zlib.net/).
+  - **License:** zlib License.
+- **Debian Archive SPARC V8 (`sparc`, 32-bit Big-Endian) `libz.so.1.2.7` (`debian_sparc32_libz_upstream.wasm`, `upstream_binary`):**
+  - **Upstream binary:** Debian Archive `zlib1g` 1.2.7 (`sparc`, `libz.so.1.2.7`, 92,320 B, SHA-256 `6d8e12d9056dfa9cc8e73b97b2a76324b01b80961f56f0a852f96fb0bacfdc75`, https://www.zlib.net/).
+  - **License:** zlib License.
+- **Debian Ports DEC Alpha AXP (`alpha`, 64-bit Little-Endian) `libz.so.1.3.2` (`debian_alpha_libz_upstream.wasm`, `upstream_binary`):**
+  - **Upstream binary:** Debian Ports `zlib1g` 1.3.2-4 (`alpha`, `libz.so.1.3.2`, 133,568 B, SHA-256 `30bf9f3a17081b9c4bbc1f20c404b6b713a9559dc7a1b6a1870785f4251a667e`, https://www.zlib.net/).
+  - **License:** zlib License.
+- **Alpine Linux v3.25 x86-64 `libbz2.so.1.0.8` (`alpine_x64_libbz2_upstream.wasm`, `upstream_binary`):**
+  - **Upstream binary:** Alpine Linux `libbz2-1.0.8-r6.apk` (`x86_64`, `libbz2.so.1.0.8`, 78,480 B, SHA-256 `790364d377669c0f29b6a39776d0bc1c65a3618eaba151cb7ca1d01f4514cdc8`, https://sourceware.org/bzip2/).
+  - **License:** bzip2-1.0.6 BSD-style License (Julian Seward).
+- **Alpine Linux v3.25 x86-64 `liblzma.so.5.8.5` (`alpine_x64_liblzma_upstream.wasm`, `upstream_binary`):**
+  - **Upstream binary:** Alpine Linux `xz-libs-5.8.5-r0.apk` (`x86_64`, `liblzma.so.5.8.5`, 235,384 B, SHA-256 `48c8d516e692719e715211538ace89908cbb537915be129af5041c5e1479b846`, https://tukaani.org/xz/).
+  - **License:** 0BSD License (Lasse Collin / XZ Utils / Igor Pavlov).
+
+---
+
+## 23. Trademarks & Licensing Notes
 
 - **GNU GPL-2.0 source correspondence (`x64_doomgeneric_freedoom.wasm`):** Built directly from upstream `ozkl/doomgeneric` (commit `e257a09527062bfb986b6e5e0780839b6cbd5b71`, https://github.com/ozkl/doomgeneric) using the reproducible Apache-2.0 builder `janus_aot/wasm_demo_builders.py` (`janus-aot build-wasm-demo doomgeneric_freedoom`). Freedoom Phase 1 (`freedoom_e1m1.wad.gz`) is trimmed from official Freedoom v0.13.0 under its BSD-3-Clause license (zero proprietary id Software WAD data included).
 - **Zero proprietary console BIOS or ROMs:** `m68k_neogeo_skylance.wasm` uses strictly MIT-licensed *EagleBIOS* (`sp-s2.sp1` and `000-lo.lo`) and MIT-licensed *Sky Lance* from `eaglesoftware777/neogeosdk`. `sm83_tobu_tobu_girl.wasm` lifts the MIT/CC-BY freeware ROM *Tobu Tobu Girl* directly with zero Nintendo boot-ROM bytes. `arm32_gba_arkanoid.wasm`, `mips_ps2_cubes_3d.wasm`, `ppc64_ps3_rsxkit_3d.wasm`, `x86_64_ps4_orbis_gnm_3d.wasm`, and `x86_64_ps5_prospero_rdna2_3d.wasm` lift strictly MIT-licensed open-source homebrew binaries and sources (`benoror/gbadev`, `glampert/ps2-homebrew`, `ricowp81/rsxkit`, `PS4-OpenGNM/opengnm`, and `badrrx/ProsperoCore`) against clean-room hardware bridges with zero proprietary Nintendo or Sony BIOS, firmware, keys, or SDK bytes.
