@@ -147,7 +147,7 @@ def _emit_mips_nonbranch(ins: capstone.CsInsn) -> str:
         return _mw(ops[0].reg, "c->lo")
 
     # Loads & stores
-    if mn in ("lb", "lbu", "lh", "lhu", "lw", "lwu", "ld", "sb", "sh", "sw", "sd"):
+    if mn in ("lb", "lbu", "lh", "lhu", "lw", "lwu", "ld", "sb", "sh", "sw", "sd", "lwl", "lwr", "swl", "swr"):
         mem = ops[1].mem
         ea = f"(uint32_t)((uint32_t){_mr(mem.base)} + (uint32_t)(int32_t)({mem.disp}))"
         if mn == "lb":
@@ -164,12 +164,38 @@ def _emit_mips_nonbranch(ins: capstone.CsInsn) -> str:
             return _mw(ops[0].reg, f"(uint64_t)janus_mem_r32(c->bus, {ea})")
         if mn == "ld":
             return _mw(ops[0].reg, f"janus_mem_r64(c->bus, {ea})")
+        if mn == "lwl":
+            dst_r = _mr(ops[0].reg)
+            return (
+                f"{{ uint32_t _ea = {ea}, _al = _ea & ~3u, _off = _ea & 3u, _sh = (3u - _off) * 8u; "
+                f"uint32_t _w = janus_mem_r32(c->bus, _al), _kp = (_off == 3u) ? 0u : ((1u << _sh) - 1u); "
+                f"{_mw(ops[0].reg, _sext32(f'(((uint32_t){dst_r} & _kp) | (_w << _sh))'))} }}"
+            )
+        if mn == "lwr":
+            dst_r = _mr(ops[0].reg)
+            return (
+                f"{{ uint32_t _ea = {ea}, _al = _ea & ~3u, _off = _ea & 3u, _sh = _off * 8u; "
+                f"uint32_t _w = janus_mem_r32(c->bus, _al), _kp = (_off == 0u) ? 0u : (~0u << (32u - _sh)); "
+                f"{_mw(ops[0].reg, _sext32(f'(((uint32_t){dst_r} & _kp) | (_w >> _sh))'))} }}"
+            )
         if mn == "sb":
             return f"janus_mem_w8(c->bus, {ea}, (uint8_t){_mr(ops[0].reg)});"
         if mn == "sh":
             return f"janus_mem_w16(c->bus, {ea}, (uint16_t){_mr(ops[0].reg)});"
         if mn == "sw":
             return f"janus_mem_w32(c->bus, {ea}, (uint32_t){_mr(ops[0].reg)});"
+        if mn == "swl":
+            return (
+                f"{{ uint32_t _ea = {ea}, _al = _ea & ~3u, _off = _ea & 3u, _sh = (3u - _off) * 8u; "
+                f"uint32_t _cur = janus_mem_r32(c->bus, _al), _kp = (_off == 3u) ? 0u : (~0u << ((_off + 1u) * 8u)); "
+                f"janus_mem_w32(c->bus, _al, (_cur & _kp) | ((uint32_t){_mr(ops[0].reg)} >> _sh)); }}"
+            )
+        if mn == "swr":
+            return (
+                f"{{ uint32_t _ea = {ea}, _al = _ea & ~3u, _off = _ea & 3u, _sh = _off * 8u; "
+                f"uint32_t _cur = janus_mem_r32(c->bus, _al), _kp = (_off == 0u) ? 0u : ((1u << _sh) - 1u); "
+                f"janus_mem_w32(c->bus, _al, (_cur & _kp) | ((uint32_t){_mr(ops[0].reg)} << _sh)); }}"
+            )
         if mn == "sd":
             return f"janus_mem_w64(c->bus, {ea}, (uint64_t){_mr(ops[0].reg)});"
 
