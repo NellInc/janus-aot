@@ -217,10 +217,14 @@ def build_p82_pi32v2_pocket_synth_wasm(
     td = Path(work_dir) if work_dir else Path(tempfile.mkdtemp(prefix="janus_p82_pi32v2_"))
     td.mkdir(parents=True, exist_ok=True)
 
-    elf_bytes = assemble_pi32v2_fm1_firmware()
+    from .universal_hardening_and_raw_flash import harden_lifted_c
+    up_elf_path = Path(__file__).resolve().parent / "fixtures_p83_pi32v2" / "fm1_apache2_msfa_6op.elf"
+    elf_bytes = up_elf_path.read_bytes() if up_elf_path.is_file() else assemble_pi32v2_fm1_firmware()
     elf_sha = hashlib.sha256(elf_bytes).hexdigest()
-    drv = load_pi32v2_elf32(elf_bytes, name="jieli_ac7911b_fm1_synth.elf")
-    res, lifted_c = lift_pi32v2_driver(drv, prefix="pi32", include_runtime=True, max_dispatch_steps=50000)
+    drv = load_pi32v2_elf32(elf_bytes, name="fm1_apache2_msfa_6op.elf")
+    res, raw_lifted_c = lift_pi32v2_driver(drv, prefix="pi32", include_runtime=True, max_dispatch_steps=100000)
+    lifted_c = harden_lifted_c(res).lift.c_source
+    rom_bytes_c = ", ".join(f"0x{b:02x}u" for b in bytes(drv.image))
 
     # Render clean-room 240x240-proportion color TFT display inside 320x180 canvas
     # TFT aperture sits at exact crop rect (sx=10, sy=16, sw=160, sh=154) when mounted in the FM-1 shell,
@@ -261,6 +265,9 @@ typedef struct {{
 static janus_bus_t g_bus;
 static janus_pi32v2_cpu_t g_cpu;
 static uint32_t g_mmio[16];
+static uint32_t g_porta_regs[8];
+static const uint8_t g_fm1_rom_image[{len(drv.image)}] = {{ {rom_bytes_c} }};
+static uint8_t g_fm1_sram[0x8000];
 static fm1_voice_t g_v[FM1_MAX_VOICES];
 static fm1_wg_t g_wg[8];
 static float g_note_freq[128];
@@ -377,13 +384,14 @@ static void fm1_note_on(uint8_t role, int32_t midi_note, float vel, uint32_t mod
 
 static uint32_t pi32_mmio_r(janus_bus_t *b, uint32_t a, int w) {{
     (void)b; (void)w;
-    uint32_t idx = (a - 0xE0000000u) >> 2;
-    return (idx < 16u) ? g_mmio[idx] : 0u;
+    if (a >= 0xE0000000u) {{ uint32_t idx = (a - 0xE0000000u) >> 2; return (idx < 16u) ? g_mmio[idx] : 0u; }}
+    if (a >= 0x00050000u && a < 0x00050020u) return g_porta_regs[(a - 0x00050000u) >> 2];
+    return 0u;
 }}
 static void pi32_mmio_w(janus_bus_t *b, uint32_t a, uint32_t v, int w) {{
     (void)b; (void)w;
-    uint32_t idx = (a - 0xE0000000u) >> 2;
-    if (idx < 16u) g_mmio[idx] = v;
+    if (a >= 0xE0000000u) {{ uint32_t idx = (a - 0xE0000000u) >> 2; if (idx < 16u) g_mmio[idx] = v; }}
+    else if (a >= 0x00050000u && a < 0x00050020u) g_porta_regs[(a - 0x00050000u) >> 2] = v;
 }}
 
 static void pi32_run_step(uint32_t frame, uint32_t mode, uint32_t patch, int32_t trans, uint32_t cutoff) {{
@@ -393,7 +401,7 @@ static void pi32_run_step(uint32_t frame, uint32_t mode, uint32_t patch, int32_t
     g_mmio[3] = (uint32_t)trans;
     g_mmio[4] = cutoff;
     g_cpu.rets = 0xDEAD0000u;
-    g_cpu.sp = 0x0100F000u;
+    g_cpu.sp = 0x00017F00u;
     g_cpu.pc = 0x{drv.entry_va:08x}u;
     g_cpu.if_then = 0u; g_cpu.if_else = 0u; g_cpu.cres = 0u;
     g_cpu.halted = 0u;
@@ -416,6 +424,10 @@ __attribute__((export_name("janus_wasm_init"))) int32_t janus_wasm_init(void) {{
     memset(&g_cpu, 0, sizeof(g_cpu));
     g_bus.mmio_read = pi32_mmio_r;
     g_bus.mmio_write = pi32_mmio_w;
+    memset(g_fm1_sram, 0, sizeof(g_fm1_sram));
+    memcpy(g_fm1_sram, g_fm1_rom_image, sizeof(g_fm1_rom_image));
+    janus_bus_map(&g_bus, 0x00010000u, sizeof(g_fm1_sram), g_fm1_sram, JANUS_MEM_RAM);
+    janus_bus_map(&g_bus, 0x00050000u, 0x1000u, NULL, JANUS_MEM_MMIO);
     janus_bus_map(&g_bus, 0xE0000000u, 0x1000u, NULL, JANUS_MEM_MMIO);
     g_cpu.bus = &g_bus;
     g_audio_frames = 735u;
@@ -715,7 +727,7 @@ __attribute__((export_name("janus_wasm_step_frame"))) int32_t janus_wasm_step_fr
         "size": sz,
         "gzip_size": gz_sz,
         "elf_sha256": elf_sha,
-        "provenance": "clean_room",
+        "provenance": "upstream_source",
         "blocks": res.block_count,
         "insns": res.insn_count,
     }

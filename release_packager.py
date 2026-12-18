@@ -62,7 +62,7 @@ def build_release_bundle(
                 raise ValueError(f"Linked build input: {p.name}")
             if p.is_file() and _source_file(p):
                 _stage_file(p, stage / p.name)
-            elif p.is_dir() and (p.name == "ci" or p.name.startswith("fixtures_")):
+            elif p.is_dir() and (p.name in ("ci", "shims") or p.name.startswith("fixtures_")):
                 _stage_data(p, stage / p.name)
 
         bproc = subprocess.run(

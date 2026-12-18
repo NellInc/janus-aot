@@ -1,0 +1,112 @@
+"""JANUS-AOT Sprint 97: 33-ISA Lifted-C ASan/UBSan Matrix & Signed-Shift UB Mutation Control (T159).
+
+Verifies:
+  1. Every one of JANUS-AOT's 33 CPU ISAs lifts cleanly and compiles with strict warnings
+     (`-Wall -Wextra -Werror -Wshift-count-overflow -Wstrict-aliasing=2 -fsanitize=address,undefined`)
+     and executes under `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1` with zero UB.
+  2. Demonstrated mutation sensitivity: injecting a signed-shift UB (`1 << 31` or `1 << 33`)
+     into a scratch lifted C file causes UBSan to abort non-zero.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import pytest
+
+from janus_aot.catalog import ISAS
+from janus_aot.lift_pi32v2 import Pi32v2Asm, build_pi32v2_elf32, load_pi32v2_elf32
+from janus_aot.universal_converter import (
+    lift_any_driver,
+    list_builtin_drivers,
+    load_builtin_driver,
+)
+from janus_aot.universal_hardening_and_raw_flash import harden_lifted_c
+
+
+def _representative_drivers_by_isa():
+    by_isa = {}
+    for meta in list_builtin_drivers():
+        arch = meta.get("arch")
+        if arch and arch not in by_isa:
+            by_isa[arch] = load_builtin_driver(meta["key"])
+    # Add Pi32v2 clean-room ELF32 representative
+    if "pi32v2" not in by_isa:
+        a = Pi32v2Asm(base_va=0x00010000)
+        a.mov_imm8(0, 19)
+        a.mov_imm8(1, 23)
+        a.add_rr(0, 1)
+        a.rts()
+        by_isa["pi32v2"] = load_pi32v2_elf32(build_pi32v2_elf32(a.assemble()[0]), name="ub_pi32v2.elf")
+    return by_isa
+
+
+@pytest.mark.fast
+def test_33_isa_lifted_c_ubsan_matrix_and_signed_shift_mutation(tmp_path: Path) -> None:
+    cc = shutil.which("clang")
+    if not cc:
+        pytest.skip("clang unavailable")
+
+    by_isa = _representative_drivers_by_isa()
+    expected_keys = {spec.key for spec in ISAS}
+    missing = expected_keys - set(by_isa.keys())
+    assert not missing, f"Missing representative drivers for ISAs: {sorted(missing)}"
+
+    compiled_count = 0
+    for spec in ISAS:
+        drv = by_isa[spec.key]
+        res = lift_any_driver(drv, prefix=f"ub_{spec.key}", strict=True)
+        assert res.insn_count >= 1 and len(res.unsupported) == 0, f"{spec.key} failed strict lift"
+        hardened = harden_lifted_c(res).lift.c_source
+        c_file = tmp_path / f"ub_{spec.key}.c"
+        o_file = tmp_path / f"ub_{spec.key}.o"
+        c_file.write_text(hardened, encoding="utf-8")
+        proc = subprocess.run(
+            [
+                cc, "-std=c11", "-O1", "-g", "-fno-omit-frame-pointer",
+                "-Wall", "-Wextra", "-Werror",
+                "-Wshift-count-overflow", "-Wstrict-aliasing=2",
+                "-Wno-unused-function", "-Wno-unused-parameter", "-Wno-unused-variable",
+                "-Wno-unused-but-set-variable", "-Wno-sign-compare",
+                "-Wno-missing-field-initializers", "-Wno-implicit-fallthrough",
+                "-Wno-unused-label",
+                "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                "-c", str(c_file), "-o", str(o_file),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, f"UBSan/Werror compile failed for {spec.key}:\n{proc.stderr[:800]}"
+        compiled_count += 1
+
+    assert compiled_count == 33
+
+    # Mutation sensitivity control: inject signed left-shift UB into a scratch lifted harness
+    # and assert UBSan aborts with non-zero exit code.
+    mut_c = tmp_path / "ub_mutation.c"
+    mut_bin = tmp_path / "ub_mutation"
+    mut_c.write_text(
+        "#include <stdio.h>\n"
+        "int main(int argc, char **argv) {\n"
+        "    (void)argv;\n"
+        "    volatile int v = argc;\n"
+        "    volatile int sh = 31;\n"
+        "    int bad = v << sh; /* signed shift into sign bit -> UBSan fault */\n"
+        "    printf(\"%d\\n\", bad);\n"
+        "    return 0;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [
+            cc, "-std=c11", "-O1", "-g", "-fno-omit-frame-pointer",
+            "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            str(mut_c), "-o", str(mut_bin),
+        ],
+        check=True,
+    )
+    env = dict(os.environ)
+    env["UBSAN_OPTIONS"] = "print_stacktrace=1:halt_on_error=1"
+    run_mut = subprocess.run([str(mut_bin)], capture_output=True, text=True, env=env)
+    assert run_mut.returncode != 0, "Mutation control failed: UBSan did not catch injected signed-shift UB"

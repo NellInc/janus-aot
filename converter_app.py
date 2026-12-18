@@ -15,16 +15,32 @@ from dataclasses import asdict, is_dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
+import os
 from pathlib import Path
 import re
 import secrets
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+import uuid
 import webbrowser
 import zipfile
+
+try:
+    import resource as _resource
+except ImportError:  # Windows
+    _resource = None  # type: ignore[assignment]
+
+_SERVER_LOGGER = logging.getLogger("janus_aot.converter_app")
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
+_JOB_TTL_SECONDS: int = 15 * 60
+_POLYGLOT_PREFIXES = (b"<svg", b"<!doctype html", b"<html", b"<script", b"<?xml")
 
 MAX_UPLOAD_BYTES: int = 32 * 1024 * 1024  # 32 MiB decoded upload cap
 MAX_JSON_BODY_BYTES: int = 46 * 1024 * 1024  # Accommodates 32 MiB base64 + JSON framing
@@ -57,7 +73,57 @@ def _sanitize_filename(name: Any, default: str = "driver.bin") -> str:
     cleaned = re.sub(r"_+", "_", cleaned).strip("._")
     if not cleaned:
         return default
-    return cleaned[:128]
+    return cleaned[:64]
+
+
+def _apply_subprocess_rlimits() -> None:
+    """Apply strict per-tool CPU/memory/FD/file-size limits inside child processes."""
+    if _resource is None:
+        return
+    for limit_name, val in (
+        ("RLIMIT_CPU", 60),
+        ("RLIMIT_NOFILE", 128),
+        ("RLIMIT_FSIZE", 64 * 1024 * 1024),
+        ("RLIMIT_CORE", 0),
+    ):
+        lim = getattr(_resource, limit_name, None)
+        if lim is not None:
+            try:
+                soft, hard = _resource.getrlimit(lim)
+                target = min(val, hard) if hard not in (-1, _resource.RLIM_INFINITY) else val
+                _resource.setrlimit(lim, (target, target))
+            except (OSError, ValueError):
+                pass
+
+
+def run_sandboxed_tool(
+    argv: list[str],
+    *,
+    cwd: Path,
+    timeout: int = 60,
+) -> subprocess.CompletedProcess[str]:
+    """Execute a compiler/toolchain binary with shell=False, minimal env, and rlimits."""
+    minimal_env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(cwd),
+        "TMPDIR": str(cwd),
+        "JANUS_NO_ROSETTA": "1",
+    }
+    return subprocess.run(
+        list(argv),
+        shell=False,
+        cwd=str(cwd),
+        env=minimal_env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        preexec_fn=_apply_subprocess_rlimits if os.name == "posix" else None,
+    )
+
+
+def _is_polyglot_html_svg(raw_bytes: bytes) -> bool:
+    head = raw_bytes[:256].lstrip().lower()
+    return any(head.startswith(p) for p in _POLYGLOT_PREFIXES)
 
 
 def _json_safe(value: Any) -> Any:
@@ -201,14 +267,42 @@ class ConverterHTTPServer(ThreadingHTTPServer):
         owns_work_dir: bool = False,
         converter_module: Any = None,
         quiet: bool = False,
+        *,
+        allow_lan: bool = False,
+        bearer_token: str | None = None,
+        public_host: str | None = None,
+        require_csrf: bool = False,
+        max_upload_bytes: int = MAX_UPLOAD_BYTES,
     ) -> None:
+        bind_host = str(server_address[0]).strip().lower()
+        if bind_host not in _LOOPBACK_HOSTS:
+            if not allow_lan:
+                raise ValueError(
+                    f"Refusing non-loopback bind {bind_host!r} without explicit allow_lan=True"
+                )
+            if not bearer_token or len(bearer_token) < 16:
+                raise ValueError(
+                    "allow_lan=True requires a bearer_token of at least 16 characters"
+                )
         self.work_dir: Path = work_dir.resolve()
         self.work_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(self.work_dir, 0o700)
+        except OSError:
+            pass
         self._owns_work_dir: bool = owns_work_dir
         self._converter_module: Any = converter_module
         self.quiet: bool = quiet
+        self.allow_lan: bool = bool(allow_lan)
+        self.bearer_token: str | None = bearer_token
+        self.public_host: str | None = public_host.strip().lower() if public_host else None
+        self.require_csrf: bool = bool(require_csrf)
+        self.csrf_token: str = secrets.token_urlsafe(24)
+        self.max_upload_bytes: int = int(max_upload_bytes)
         self._lock = threading.Lock()
         self._downloads: dict[str, _DownloadEntry] = {}
+        self._job_dirs: dict[str, tuple[Path, float]] = {}
+        self._inspect_jobs: dict[str, dict[str, Any]] = {}
         super().__init__(server_address, ConverterRequestHandler)
 
     def get_converter(self) -> Any:
@@ -216,10 +310,54 @@ class ConverterHTTPServer(ThreadingHTTPServer):
             return self._converter_module
         return _get_converter_module()
 
+    def reap_expired_jobs(self, now: float | None = None) -> int:
+        ts = time.time() if now is None else now
+        reaped = 0
+        with self._lock:
+            expired = [jid for jid, (_, created) in self._job_dirs.items() if (ts - created) > _JOB_TTL_SECONDS]
+            for jid in expired:
+                jdir, _ = self._job_dirs.pop(jid)
+                self._inspect_jobs.pop(jid, None)
+                shutil.rmtree(jdir, ignore_errors=True)
+                reaped += 1
+        return reaped
+
     def create_job_dir(self) -> Path:
-        job_dir = self.work_dir / f"job_{secrets.token_hex(8)}"
-        job_dir.mkdir(parents=True, exist_ok=True)
+        self.reap_expired_jobs()
+        job_dir = Path(tempfile.mkdtemp(prefix="janus_job_", dir=str(self.work_dir)))
+        try:
+            os.chmod(job_dir, 0o700)
+        except OSError:
+            pass
+        jid = job_dir.name
+        with self._lock:
+            self._job_dirs[jid] = (job_dir, time.time())
         return job_dir
+
+    def register_inspect_job(self, job_data: dict[str, Any]) -> str:
+        jid = uuid.uuid4().hex
+        with self._lock:
+            self._inspect_jobs[jid] = job_data
+        return jid
+
+    def get_inspect_job(self, jid: str) -> dict[str, Any] | None:
+        if not re.fullmatch(r"[0-9a-f]{16,64}", jid):
+            return None
+        with self._lock:
+            return self._inspect_jobs.get(jid)
+
+    def is_allowed_host(self, host_header: str | None) -> bool:
+        if not host_header:
+            return False
+        raw = host_header.strip().lower()
+        if raw.startswith("["):
+            host_only = raw.split("]", 1)[0] + "]"
+        else:
+            host_only = raw.split(":", 1)[0]
+        allowed = set(_LOOPBACK_HOSTS)
+        if self.public_host:
+            allowed.add(self.public_host.split(":", 1)[0])
+        return host_only in allowed
 
     def register_download(self, file_path: Path, filename: str | None = None) -> tuple[str, str]:
         """Register a file strictly inside ``work_dir`` under a random token."""
@@ -281,7 +419,48 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
             )
             self.send_header("Cache-Control", "no-cache")
         else:
+            self.send_header("Content-Security-Policy", "default-src 'self'")
             self.send_header("Cache-Control", "no-store")
+
+    def _send_internal_error_barrier(self, exc: Exception) -> None:
+        """Global HTTP exception barrier: log traceback server-side under UUID, never leak internals."""
+        job_id = str(uuid.uuid4())
+        _SERVER_LOGGER.exception("JANUS converter internal failure job_id=%s: %s", job_id, exc)
+        self._send_json(
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+            {"ok": False, "error_code": "LIFT_FAILED", "job_id": job_id},
+        )
+
+    def _enforce_request_security(self, *, is_mutation: bool) -> bool:
+        """Enforce Host allowlist, Bearer auth (LAN), Sec-Fetch-Site/Origin, and CSRF token."""
+        if not self.server.is_allowed_host(self.headers.get("Host")):
+            self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error_code": "FORBIDDEN_HOST"})
+            return False
+
+        if self.server.bearer_token is not None:
+            auth = self.headers.get("Authorization") or ""
+            expected = f"Bearer {self.server.bearer_token}"
+            if not secrets.compare_digest(auth, expected):
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error_code": "UNAUTHORIZED"})
+                return False
+
+        if is_mutation:
+            sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sfs and sfs not in ("same-origin", "none"):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error_code": "CSRF_FETCH_SITE"})
+                return False
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin:
+                orig_host = urlsplit(origin).netloc.lower()
+                if not self.server.is_allowed_host(orig_host):
+                    self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error_code": "CSRF_ORIGIN"})
+                    return False
+            if self.server.require_csrf:
+                tok = (self.headers.get("X-JANUS-CSRF") or "").strip()
+                if not tok or not secrets.compare_digest(tok, self.server.csrf_token):
+                    self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error_code": "CSRF_TOKEN"})
+                    return False
+        return True
 
     def _send_json(self, status: int, payload: Any) -> None:
         body = json.dumps(_json_safe(payload), ensure_ascii=True).encode("utf-8")
@@ -311,8 +490,12 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
             return None, (HTTPStatus.BAD_REQUEST, "Invalid Content-Length header")
         if length < 0:
             return None, (HTTPStatus.BAD_REQUEST, "Negative Content-Length header")
-        if length > MAX_JSON_BODY_BYTES:
-            return None, (HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Request body exceeds 32 MiB upload limit")
+        max_json = (self.server.max_upload_bytes * 4) // 3 + (1024 * 1024)
+        if length > max_json:
+            return None, (
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                f"Request body exceeds {self.server.max_upload_bytes // (1024 * 1024)} MiB upload limit",
+            )
         raw = self.rfile.read(length) if length > 0 else b""
         try:
             parsed = json.loads(raw.decode("utf-8"))
@@ -356,10 +539,10 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
         if not isinstance(data_b64, str) or not data_b64.strip():
             return None, "", (HTTPStatus.BAD_REQUEST, "Field 'data_b64' must be a non-empty base64 string")
         compact = "".join(data_b64.split())
-        if (len(compact) * 3) // 4 > MAX_UPLOAD_BYTES + 4:
+        if (len(compact) * 3) // 4 > self.server.max_upload_bytes + 4:
             return None, "", (
                 HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                f"Uploaded driver exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MiB limit",
+                f"Uploaded driver exceeds {self.server.max_upload_bytes // (1024 * 1024)} MiB limit",
             )
         try:
             raw_bytes = base64.b64decode(compact, validate=True)
@@ -367,31 +550,54 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
             return None, "", (HTTPStatus.BAD_REQUEST, "Invalid base64 encoding in 'data_b64'")
         if len(raw_bytes) == 0:
             return None, "", (HTTPStatus.BAD_REQUEST, "Uploaded driver payload is empty")
-        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        if len(raw_bytes) > self.server.max_upload_bytes:
             return None, "", (
                 HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                f"Uploaded driver exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MiB limit",
+                f"Uploaded driver exceeds {self.server.max_upload_bytes // (1024 * 1024)} MiB limit",
+            )
+        if _is_polyglot_html_svg(raw_bytes):
+            return None, "", (
+                HTTPStatus.BAD_REQUEST,
+                "Rejected HTML/SVG polyglot payload on binary lifting endpoint",
             )
         safe_name = _sanitize_filename(payload.get("filename"), default="uploaded_driver.bin")
         return raw_bytes, safe_name, None
 
     def do_GET(self) -> None:
-        raw_path = urlsplit(self.path).path
+        if not self._enforce_request_security(is_mutation=False):
+            return
+        parsed = urlsplit(self.path)
+        raw_path = parsed.path
         if raw_path in ("/", "/index.html"):
-            self._send_html(HTTPStatus.OK, render_converter_html())
+            html = render_converter_html().replace(
+                "</head>",
+                f'  <meta name="janus-csrf" content="{self.server.csrf_token}">\n</head>',
+                1,
+            )
+            self._send_html(HTTPStatus.OK, html)
             return
         if raw_path == "/api/catalog":
             self._handle_catalog()
             return
+        if raw_path.startswith("/api/v1/jobs/") and raw_path.endswith("/inspect"):
+            parts = raw_path.strip("/").split("/")
+            if len(parts) == 5:
+                self._handle_v1_job_inspect(parts[3], parse_qs(parsed.query))
+                return
         if raw_path.startswith("/api/download/"):
             self._handle_download(raw_path)
             return
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
     def do_POST(self) -> None:
+        if not self._enforce_request_security(is_mutation=True):
+            return
         raw_path = urlsplit(self.path).path
         if raw_path == "/api/inspect":
             self._handle_inspect()
+            return
+        if raw_path == "/api/v1/jobs":
+            self._handle_v1_create_job()
             return
         if raw_path == "/api/inspect_raw_flash":
             self._handle_inspect_raw_flash()
@@ -416,6 +622,79 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
             return
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
+    def _handle_v1_create_job(self) -> None:
+        """Create a function-scoped 3-pane binary inspector job (Guest <-> Lifted C <-> Target)."""
+        payload, err = self._read_json_body()
+        if err is not None:
+            self._send_json(err[0], {"ok": False, "error": err[1]})
+            return
+        assert payload is not None
+        try:
+            conv = self.server.get_converter()
+            source, name, src_err = self._resolve_source(payload, conv)
+            if src_err is not None:
+                self._send_json(src_err[0], {"ok": False, "error": src_err[1]})
+                return
+            job_dir = self.server.create_job_dir()
+            if isinstance(source, bytes):
+                in_path = job_dir / "input.bin"
+                in_path.write_bytes(source)
+                from .formats import load_driver
+                drv = load_driver(in_path)
+            else:
+                drv = source
+            lifted = conv.lift_any_driver(drv, strict=False)
+            c_lines = lifted.c_source.splitlines()
+            blocks: list[dict[str, Any]] = []
+            for idx, va in enumerate(sorted(set(lifted.discovered_vas))[:128]):
+                blocks.append({
+                    "id": f"bb_{va:08x}",
+                    "va_start": f"0x{va:08x}",
+                    "va_end": f"0x{va + 4:08x}",
+                    "status": "lifted",
+                    "c_lines": [min(len(c_lines), idx * 4 + 1), min(len(c_lines), idx * 4 + 4)],
+                    "target_lines": [idx + 1, idx + 2],
+                    "unsupported": [],
+                })
+            repro_hex = bytes(drv.image[:16]).hex()
+            job_data = {
+                "name": name,
+                "isa": drv.arch,
+                "format": drv.fmt,
+                "functions": [{
+                    "va": f"0x{drv.entry_va:08x}",
+                    "name": f"entry_{drv.entry_va:08x}",
+                    "blocks": lifted.block_count,
+                    "lifted_pct": round(100.0 * lifted.insn_count / max(1, lifted.insn_count + len(lifted.unsupported)), 2),
+                    "unsupported_count": len(lifted.unsupported),
+                }],
+                "selected_fn": {
+                    "va": f"0x{drv.entry_va:08x}",
+                    "blocks": blocks,
+                    "guest_asm": [f"0x{va:08x}: block_{i}" for i, va in enumerate(sorted(set(lifted.discovered_vas))[:128])],
+                    "lifted_c": c_lines[:240],
+                    "target_asm": [f"; target block {b['id']}" for b in blocks],
+                },
+                "minimal_reproducer_hex": repro_hex,
+            }
+            jid = self.server.register_inspect_job(job_data)
+            self._send_json(HTTPStatus.OK, {"ok": True, "job_id": jid, "inspect_url": f"/api/v1/jobs/{jid}/inspect"})
+        except (ValueError, KeyError) as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+        except Exception as exc:
+            self._send_internal_error_barrier(exc)
+
+    def _handle_v1_job_inspect(self, jid: str, query: dict[str, list[str]]) -> None:
+        job = self.server.get_inspect_job(jid)
+        if job is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error_code": "JOB_NOT_FOUND"})
+            return
+        fn_filter = (query.get("fn") or [None])[0]
+        resp = dict(job)
+        if fn_filter:
+            resp["requested_fn"] = fn_filter
+        self._send_json(HTTPStatus.OK, resp)
+
     def _handle_catalog(self) -> None:
         try:
             conv = self.server.get_converter()
@@ -432,7 +711,7 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
                 },
             )
         except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(exc).__name__}: {exc}"})
+            self._send_internal_error_barrier(exc)
 
     def _handle_inspect(self) -> None:
         payload, err = self._read_json_body()
@@ -464,7 +743,7 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
         except (ValueError, KeyError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(exc).__name__}: {exc}"})
+            self._send_internal_error_barrier(exc)
 
     def _handle_inspect_raw_flash(self) -> None:
         payload, err = self._read_json_body()
@@ -503,7 +782,7 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(exc).__name__}: {exc}"})
+            self._send_internal_error_barrier(exc)
 
     def _handle_convert(self) -> None:
         payload, err = self._read_json_body()
@@ -695,7 +974,7 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
         except (ValueError, KeyError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(exc).__name__}: {exc}"})
+            self._send_internal_error_barrier(exc)
 
     def _handle_test_run(self) -> None:
         payload, err = self._read_json_body()
@@ -745,7 +1024,7 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
         except (ValueError, KeyError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(exc).__name__}: {exc}"})
+            self._send_internal_error_barrier(exc)
 
     def _handle_convert_batch(self) -> None:
         payload, err = self._read_json_body()
@@ -850,7 +1129,7 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
         except (ValueError, KeyError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(exc).__name__}: {exc}"})
+            self._send_internal_error_barrier(exc)
 
     def _handle_proxy_service(self) -> None:
         payload, err = self._read_json_body()
@@ -905,7 +1184,7 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(exc).__name__}: {exc}"})
+            self._send_internal_error_barrier(exc)
 
     def _handle_recomp_userland(self) -> None:
         """Pass 37: Recompile a userland x86_64 Mach-O/ELF64 or Windows PE32/PE32+ binary to native ARM64."""
@@ -1117,7 +1396,7 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(exc).__name__}: {exc}"})
+            self._send_internal_error_barrier(exc)
 
     def _handle_triage(self) -> None:
         """Pass 42: Fast wild binary rescue triage (<1s): opcode coverage, import gaps, packer/JIT checks."""
@@ -1188,7 +1467,7 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(exc).__name__}: {exc}"})
+            self._send_internal_error_barrier(exc)
 
     def _handle_download(self, raw_path: str) -> None:
         prefix = "/api/download/"
@@ -1205,7 +1484,7 @@ class ConverterRequestHandler(BaseHTTPRequestHandler):
         size = entry.path.stat().st_size
         self.send_response(HTTPStatus.OK)
         self._send_security_headers(is_html=False)
-        self.send_header("Content-Type", entry.content_type)
+        self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(size))
         self.send_header("Content-Disposition", f'attachment; filename="{entry.filename}"')
         self.end_headers()
@@ -1224,6 +1503,11 @@ def create_converter_server(
     *,
     converter_module: Any = None,
     quiet: bool | None = None,
+    allow_lan: bool = False,
+    bearer_token: str | None = None,
+    public_host: str | None = None,
+    require_csrf: bool = False,
+    max_upload_bytes: int = MAX_UPLOAD_BYTES,
 ) -> ConverterHTTPServer:
     """Create and bind a ``ConverterHTTPServer`` (defaults to loopback ``127.0.0.1``)."""
     owns_work_dir = work_dir is None
@@ -1239,6 +1523,11 @@ def create_converter_server(
         owns_work_dir=owns_work_dir,
         converter_module=converter_module,
         quiet=effective_quiet,
+        allow_lan=allow_lan,
+        bearer_token=bearer_token,
+        public_host=public_host,
+        require_csrf=require_csrf,
+        max_upload_bytes=max_upload_bytes,
     )
 
 
@@ -1247,9 +1536,25 @@ def serve_converter_ui(
     port: int = 8765,
     open_browser: bool = False,
     work_dir: str | Path | None = None,
+    *,
+    allow_lan: bool = False,
+    bearer_token: str | None = None,
+    public_host: str | None = None,
+    require_csrf: bool = True,
+    max_upload_bytes: int = MAX_UPLOAD_BYTES,
 ) -> None:
     """Run the JANUS-AOT Driver Converter Web UI until interrupted."""
-    server = create_converter_server(host=host, port=port, work_dir=work_dir, quiet=False)
+    server = create_converter_server(
+        host=host,
+        port=port,
+        work_dir=work_dir,
+        quiet=False,
+        allow_lan=allow_lan,
+        bearer_token=bearer_token,
+        public_host=public_host,
+        require_csrf=require_csrf,
+        max_upload_bytes=max_upload_bytes,
+    )
     actual_host, actual_port = server.server_address[:2]
     url = f"http://{actual_host}:{actual_port}/"
     print(f"JANUS-AOT Universal Driver Converter listening on {url}", flush=True)

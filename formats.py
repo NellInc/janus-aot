@@ -142,7 +142,7 @@ class LoadedDriver:
     sha256: str
     raw_size: int
     fmt: str  # 56 format families: PE32/PE32+, LE, OS2_LX, NE, DOS_SYS, IBM5150_ROM, APPLE2_6502, MAC_DRVR, PEF, MACHO, ELF32/ELF64, AOUT_I386, ECOFF, GEMDOS_PRG, PDP11_AOUT, CPM_Z80, AMIGA_HUNK, AIX_XCOFF, PLAN9_AOUT, VAX_AOUT, VMS_VAX_EXE, OPENVMS_ALPHA_EXE, GB_ROM, BBC_ROM, C64_CART, RISCOS_RMF, ZX_Z80, MSX_ROM, NEXTSTEP_MACHO_68K, NETWARE_NLM, PALM_PRC, SYMBIAN_E32, HPUX_SOM, SH4_ELF, OS9_6809_MOD, MCS51_ROM, TI_COFF_TMS320, MIL1750A_BIN, OS9_68K_MOD, DEC_RT11_SAV, DEC_RSX11_TSK, SUNOS4_AOUT, IBM_ZOS_GOFF, BCM_HCD, INTEL_BT_SFI, NRF52_BLE_FW, IOS_ARMV7_MACHO, ESP32_BIN, AVR_FW_BIN, PIC18_FW_BIN, TRICORE_ELF, MSP430_ELF, PLC_IEC61131, OPENBMC_FIT, INTEL_HEX, MOTOROLA_SREC
-    arch: str  # 32 CPU ISAs (+ plc_iec61131): z80, sm83, mos6502, m6809, mcs51, pdp11, vax, mil1750a, tms320, xtensa, avr, pic18, tricore, msp430, x86_16, x86_32, x86_64, mips_le, mips_be, alpha_le, ppc_le, ppc_be, parisc, sh4, ia64, arm32, arm64, m68k, riscv64, sparc, sparc64, s390x
+    arch: str  # 33 CPU ISAs (+ plc_iec61131): z80, sm83, mos6502, m6809, mcs51, pdp11, vax, mil1750a, tms320, xtensa, avr, pic18, tricore, msp430, x86_16, x86_32, x86_64, mips_le, mips_be, alpha_le, ppc_le, ppc_be, parisc, sh4, ia64, arm32, arm64, m68k, riscv64, sparc, sparc64, s390x, pi32v2
     image_base: int
     entry_va: int
     image: bytearray
@@ -306,7 +306,7 @@ def load_driver_bytes(
     source_path: str = "<memory>",
     slice_arch: Optional[str] = None,
 ) -> LoadedDriver:
-    """Parse raw bytes across all 56 JANUS-AOT format families and 32 CPU ISAs."""
+    """Parse raw bytes across all 56 JANUS-AOT format families and 33 CPU ISAs."""
     sha = hashlib.sha256(raw).hexdigest()
     # 1. Windows MZ-prefixed formats (PE32/PE32+, LE/LX VxD, Win3.1 NE)
     if len(raw) >= 0x40 and raw[:2] == b"MZ":
@@ -323,7 +323,7 @@ def load_driver_bytes(
         return _load_le(raw, 0, name, source_path, sha)
     if raw[:2] == b"NE":
         return _load_ne(raw, 0, name, source_path, sha)
-    # 2a. Specialized ELF32 executables: SuperH SH-4 (EM_SH=42), Infineon TriCore (EM_TRICORE=44), TI MSP430 (EM_MSP430=105)
+    # 2a. Specialized ELF32 executables: SuperH SH-4 (EM_SH=42), Infineon TriCore (EM_TRICORE=44), TI MSP430 (EM_MSP430=105), Zhuhai JieLi Pi32v2 (EM_PI32V2=0xF1)
     if len(raw) >= 52 and raw[:4] == b"\x7fELF" and raw[4] == 1:
         _e_type_le = struct.unpack_from("<H", raw, 16)[0]
         _e_mach_le = struct.unpack_from("<H", raw, 18)[0]
@@ -336,6 +336,20 @@ def load_driver_bytes(
         if _e_mach_le == 105 and _e_type_le != 1:
             from .lift_infra_medical_isas import parse_msp430_elf
             return parse_msp430_elf(raw, name=name, source_path=source_path)
+        if _e_mach_le == 0xF1 and _e_type_le != 1:
+            from .lift_pi32v2 import load_pi32v2_elf32
+            return load_pi32v2_elf32(raw, name=name)
+    # 2k. Clean-room Zhuhai JieLi Pi32v2 .fwsc and raw SPI-flash headers
+    if len(raw) >= 16 and raw[:4] == b"FWSC":
+        from .formats_jieli import parse_jieli_fwsc
+        return parse_jieli_fwsc(raw, name=name, source_path=source_path)
+    if (len(raw) >= 20 and raw[:4] == b"JLBT") or (len(raw) >= 0x60 and raw[0x40:0x48] == b"AC79BLID"):
+        from .formats_jieli import parse_jieli_raw_flash
+        return parse_jieli_raw_flash(raw, name=name, source_path=source_path)
+    if len(raw) >= 0x400:
+        from .formats_jieli import looks_like_weaved_fwsc, parse_jieli_fwsc
+        if looks_like_weaved_fwsc(raw):
+            return parse_jieli_fwsc(raw, name=name, source_path=source_path)
     # 2. Linux / BSD / Solaris / RTEMS / NonStop / IBM z ELF32 / ELF64 (.ko, .o, executable, shared)
     if len(raw) >= 52 and raw[:4] == b"\x7fELF":
         return _load_elf(raw, name, source_path, sha)
@@ -1798,6 +1812,7 @@ def _load_elf(raw: bytes, name: str, source_path: str, sha: str) -> LoadedDriver
         83: "avr",
         105: "msp430",
         183: "arm64",
+        241: "pi32v2",
         243: "riscv64",
         0x9026: "alpha_le",
     }

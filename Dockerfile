@@ -6,7 +6,7 @@ LABEL org.opencontainers.image.source="https://github.com/NellInc/janus-aot" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="0.46.0" \
       org.opencontainers.image.title="JANUS-AOT" \
-      org.opencontainers.image.description="Clean-room Apache-2.0 universal AOT kernel driver, firmware, and userland binary recompiler across 32 CPU ISAs, 56 formats, and 144 targets."
+      org.opencontainers.image.description="Clean-room Apache-2.0 universal AOT kernel driver, firmware, and userland binary recompiler across 33 CPU ISAs, 56 formats, and 144 targets."
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

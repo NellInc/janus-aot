@@ -1,7 +1,7 @@
 """JANUS-AOT Pass 24: Universal Auto-Hardening Lifter Pass (`--harden`) and
 Bare-Metal Raw Flash Auto-Discovery Loader (`--raw-flash`).
 
-Provides two clean-room, Apache-2.0 capabilities across JANUS-AOT's 32 CPU ISAs:
+Provides two clean-room, Apache-2.0 capabilities across JANUS-AOT's 33 CPU ISAs:
 
   Part A (`--harden` / `harden_lifted_c`):
     Universal C99 hardening pass applicable to any `LiftResult` emitted by any
@@ -116,6 +116,9 @@ _ARCH_ALIASES: Dict[str, str] = {
     "i8051": "mcs51",
     "pic18": "pic18",
     "msp430": "msp430",
+    "pi32v2": "pi32v2",
+    "jieli": "pi32v2",
+    "ac7911b": "pi32v2",
     "riscv64": "riscv64",
     "riscv32": "riscv64",
     "riscv": "riscv64",

@@ -1,0 +1,29 @@
+name: Legal Clearance & SBOM Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  legal-and-sbom:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build wheel and audit legal clearance + SBOMs
+        run: |
+          python3 -m pip install --upgrade pip build
+          python3 -m build --wheel --outdir dist .
+          python3 scripts/audit_legal_clearance.py --root . --notices THIRD_PARTY_NOTICES.md --wheel dist/*.whl --emit-sbom-dir sbom/
+      - name: Upload SPDX and CycloneDX SBOM artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: janus-aot-sboms
+          path: sbom/*.json

@@ -595,12 +595,12 @@ def test_pass79_docs_parity_bezels_notices_and_zero_dashes():
     """Verify frontend showcase parity, provenance counts (38/49/37), handheld
     DMG/GBA bezels, P31 monochrome PDP-11 NIC visualizer, ?v=79 cache-busters,
     SHA256SUMS.txt 100% disk parity, zero em/en dashes, and notices parity."""
-    if not (DOCS_DIR / "app.js").is_file():
+    if not (((DOCS_DIR / "js" / "runtime_runners.js") if (DOCS_DIR / "js" / "runtime_runners.js").is_file() else (DOCS_DIR / "app.js"))).is_file():
         pytest.skip("docs/ not present in standalone janus-aot package checkout")
 
-    app_text = (DOCS_DIR / "app.js").read_text(encoding="utf-8")
+    app_text = (((DOCS_DIR / "js" / "runtime_runners.js") if (DOCS_DIR / "js" / "runtime_runners.js").is_file() else (DOCS_DIR / "app.js"))).read_text(encoding="utf-8")
     css_text = (DOCS_DIR / "styles.css").read_text(encoding="utf-8")
-    mods = _extract_js_object(DOCS_DIR / "app.js", "WASM_MODULES")
+    mods = _extract_js_object(((DOCS_DIR / "js" / "runtime_runners.js") if (DOCS_DIR / "js" / "runtime_runners.js").is_file() else (DOCS_DIR / "app.js")), "WASM_MODULES")
     assert len(mods) >= 132, f"Expected >= 132 WASM_MODULES, got {len(mods)}"
 
     counts = {"upstream_binary": 0, "upstream_source": 0, "clean_room": 0}

@@ -1,4 +1,4 @@
-"""Command-line interface for JANUS-AOT (32 ISAs, 56 formats, 144 targets, Rosetta-free).
+"""Command-line interface for JANUS-AOT (33 ISAs, 56 formats, 144 targets, Rosetta-free).
 
 Usage:
   python3.14 -m janus_aot.cli inspect <driver_path_or_builtin>
@@ -135,7 +135,7 @@ def _lift_by_arch(driver, prefix: str | None, strict: bool):
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="janus-aot", description="JANUS-AOT clean-room universal driver converter (32 ISAs, 56 formats, 144 targets, Rosetta-free)")
+    ap = argparse.ArgumentParser(prog="janus-aot", description="JANUS-AOT clean-room universal driver converter (33 ISAs, 56 formats, 144 targets, Rosetta-free)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_ins = sub.add_parser("inspect", help="Inspect any of 56 JANUS-AOT binary format families")
@@ -146,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
     p_irf.add_argument("--arch", dest="hint_arch", default=None, help="Optional ISA hint")
     p_irf.add_argument("--base", dest="hint_base", default=None, help="Optional load base address (e.g. 0x8000)")
 
-    p_lift = sub.add_parser("lift", help="Lift driver (any of 32 CPU ISAs + PLC IL) to portable C")
+    p_lift = sub.add_parser("lift", help="Lift driver (any of 33 CPU ISAs + PLC IL) to portable C")
     p_lift.add_argument("driver")
     p_lift.add_argument("--out", required=True)
     p_lift.add_argument("--prefix", default=None)
@@ -228,6 +228,18 @@ def main(argv: list[str] | None = None) -> int:
     p_ui.add_argument("--host", default="127.0.0.1")
     p_ui.add_argument("--port", type=int, default=8765)
     p_ui.add_argument("--open", action="store_true")
+    p_ui.add_argument("--allow-lan", dest="allow_lan", action="store_true")
+    p_ui.add_argument("--bearer-token", dest="bearer_token", default=None)
+    p_ui.add_argument("--public-host", dest="public_host", default=None)
+    p_ui.add_argument("--max-upload-mb", dest="max_upload_mb", type=int, default=32)
+
+    p_batch = sub.add_parser("batch", help="Execute deterministic multi-target lifting from a schema_version: 1 YAML/JSON manifest")
+    p_batch.add_argument("manifest", help="Path to YAML or JSON batch manifest")
+    p_batch.add_argument("--report-json", dest="report_json", default=None)
+    p_batch.add_argument("--report-html", dest="report_html", default=None)
+    p_batch.add_argument("--out-dir", dest="out_dir", default=None)
+
+    sub.add_parser("plugins", help="List discovered external lifter and shim plugins via importlib.metadata entry points")
 
     p_bld = sub.add_parser("build", help="Lift and compile static PE32/PE32+ .sys, macOS Mach-O, or Linux .ko artifact")
     p_bld.add_argument("driver")
@@ -316,6 +328,12 @@ def main(argv: list[str] | None = None) -> int:
     p_wd.add_argument("--work-dir", dest="work_dir", default=None, help="Optional persistent build scratch directory")
     p_wd.add_argument("--shards", type=int, default=8, help="Parallel wasm32 C translation unit shard count")
 
+    p_rw = sub.add_parser("recomp-wasm", help="Lift any of 33 CPU ISAs and compile zero-import WebAssembly (.wasm)")
+    p_rw.add_argument("binary_path", help="Input guest binary path")
+    p_rw.add_argument("--out", required=True, help="Output .wasm path")
+    p_rw.add_argument("--harden", action="store_true", help="Apply universal --harden containment")
+    p_rw.add_argument("--wasm-size-opt", dest="wasm_size_opt", action="store_true", help="Apply -Oz size convergence")
+
     args = ap.parse_args(argv)
 
     if args.cmd == "inspect":
@@ -331,7 +349,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if disc.detected_arch != "unknown" else 1
 
     if args.cmd == "catalog":
-        print(json.dumps({"targets": list_supported_targets(), "builtins": list_builtin_drivers()}, indent=2))
+        from .catalog import get_catalog_summary
+        summary = get_catalog_summary()
+        summary["targets"] = list_supported_targets()
+        summary["builtins"] = list_builtin_drivers()
+        print(json.dumps(summary, indent=2))
         return 0
 
     if args.cmd == "test-run":
@@ -531,6 +553,30 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"written": str(Path(args.out).resolve()), "os": args.target_os, "protocol": args.protocol}, indent=2))
         else:
             sys.stdout.write(txt)
+        return 0
+
+    if args.cmd == "recomp-wasm":
+        from .pass71_audio_pc import _WASM_PRELUDE_C
+        from .recomp_wasm import compile_lifted_c_to_wasm
+        from .universal_hardening_and_raw_flash import harden_lifted_c
+        drv = load_driver(args.binary_path)
+        lifted = lift_any_driver(drv, strict=True)
+        c_code = harden_lifted_c(lifted).lift.c_source if args.harden else lifted.c_source
+        receipt = compile_lifted_c_to_wasm(
+            _WASM_PRELUDE_C + "\n" + c_code,
+            Path(args.out),
+            size_opt=bool(args.wasm_size_opt),
+            use_lto=False,
+        )
+        print(json.dumps({
+            "arch": drv.arch,
+            "format": drv.fmt,
+            "wasm_bytes": receipt.raw_bytes,
+            "pre_opt_bytes": receipt.pre_opt_bytes,
+            "gzip_bytes": receipt.gzip_bytes,
+            "sha256": receipt.sha256,
+            "used_wasm_opt": receipt.used_wasm_opt,
+        }, indent=2))
         return 0
 
     if args.cmd == "recomp-userland":
@@ -866,6 +912,27 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(out, indent=2))
         ok = all(a["valid"] for a in audits) and (not args.verify_rosetta or out["rosetta_bridge"]["exit_code"] == 0)
         return 0 if ok else 1
+
+    if args.cmd == "batch":
+        from .batch import run_batch_manifest
+        summary = run_batch_manifest(
+            Path(args.manifest),
+            report_json=Path(args.report_json) if args.report_json else None,
+            report_html=Path(args.report_html) if args.report_html else None,
+            out_dir=Path(args.out_dir) if args.out_dir else None,
+        )
+        print(json.dumps(summary, indent=2))
+        return 0 if summary["all_passed"] else 1
+
+    if args.cmd == "plugins":
+        from .plugins import discover_plugins
+        rep = discover_plugins()
+        print(json.dumps({
+            "lifters": {k: {"name": v.name, "abi": v.abi_version} for k, v in rep.lifters.items()},
+            "shims": {k: {"name": v.name, "abi": v.abi_version} for k, v in rep.shims.items()},
+            "warnings": rep.warnings,
+        }, indent=2))
+        return 0
 
     if args.cmd == "build-wasm-demo":
         from .wasm_demo_builders import build_wasm_demo

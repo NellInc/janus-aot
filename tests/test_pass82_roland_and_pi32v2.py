@@ -77,9 +77,9 @@ def test_pass82_pi32v2_lifter_differential_and_fail_closed_mutation():
     ref_b.run()
     assert ref_b.halted and mmio_a[10] > mmio_b[10]
 
-    # Demonstrated fail-closed mutation sensitivity on unassigned Group-0 opcode 0x0200
+    # Demonstrated fail-closed mutation sensitivity on unassigned Group-0 opcode 0x0250
     with pytest.raises(UnsupportedInstructionError):
-        decode_pi32v2_insn(struct.pack("<H", 0x0200), 0, 0x00010000)
+        decode_pi32v2_insn(struct.pack("<H", 0x0250), 0, 0x00010000)
 
 
 @pytest.mark.fast
@@ -90,15 +90,15 @@ def test_pass82_notices_and_docs_parity():
     assert "Pass 82" in ntxt and "EM_PI32V2 = 0xF1" in ntxt and "quarkslab/ghidra-jieli" in ntxt
     assert "\u2014" not in ntxt and "\u2013" not in ntxt
 
-    if not DOCS_DIR.is_dir():
-        pytest.skip("docs/ not present in standalone janus-aot checkout")
+    if not (DOCS_DIR / "index.html").is_file():
+        pytest.skip("docs/index.html not present in standalone janus-aot checkout")
 
     for mirror in (REPO_ROOT / "THIRD_PARTY_NOTICES.md", DOCS_DIR / "THIRD_PARTY_NOTICES.md"):
         if mirror.is_file():
             assert mirror.read_bytes() == pkg_notices.read_bytes()
 
     idx = (DOCS_DIR / "index.html").read_text(encoding="utf-8")
-    app = (DOCS_DIR / "app.js").read_text(encoding="utf-8")
+    app = (((DOCS_DIR / "js" / "runtime_runners.js") if (DOCS_DIR / "js" / "runtime_runners.js").is_file() else (DOCS_DIR / "app.js"))).read_text(encoding="utf-8")
     sh = (DOCS_DIR / "handheld_shells.js").read_text(encoding="utf-8")
     hcss = (DOCS_DIR / "handhelds.css").read_text(encoding="utf-8")
     sums = (WASM_DIR / "SHA256SUMS.txt").read_text(encoding="utf-8")

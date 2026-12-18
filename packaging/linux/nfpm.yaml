@@ -1,0 +1,27 @@
+# JANUS-AOT Sprint 90: Linux .deb / .rpm / AppImage nfpm Packaging Manifest (Pre-Launch Dry-Run)
+name: "janus-aot"
+arch: "${NFPM_ARCH:-amd64}"
+platform: "linux"
+version: "${JANUS_VERSION:-1.0.0-rc1}"
+section: "devel"
+priority: "optional"
+maintainer: "Eleanor 'Nell' Watson <security@janusrecomp.org>"
+description: |
+  Clean-room Apache-2.0 universal ahead-of-time (AOT) kernel driver,
+  firmware, and userland binary recompiler across 33 CPU ISAs, 56 format
+  families, and 144 output targets.
+homepage: "https://janusrecomp.org"
+license: "Apache-2.0"
+depends:
+  - python3 (>= 3.11)
+contents:
+  - src: dist/janus-aot-cli
+    dst: /usr/bin/janus-aot
+    file_info:
+      mode: 0755
+  - src: LICENSE
+    dst: /usr/share/doc/janus-aot/LICENSE
+  - src: THIRD_PARTY_NOTICES.md
+    dst: /usr/share/doc/janus-aot/THIRD_PARTY_NOTICES.md
+  - src: SECURITY.md
+    dst: /usr/share/doc/janus-aot/SECURITY.md

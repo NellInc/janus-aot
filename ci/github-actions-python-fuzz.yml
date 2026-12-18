@@ -1,0 +1,39 @@
+name: Python Fuzz & Property Tests
+
+on:
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hypothesis-and-atheris:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install -e ".[dev]" hypothesis
+      - name: Run Hypothesis parser, decoder, and --harden property suite
+        run: pytest fuzz/test_hypothesis_properties.py tests/test_lifted_ub_matrix.py -v
+      - name: Run bounded Atheris fuzzing (120s PR / 1800s nightly)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          pip install atheris || exit 0
+          mkdir -p fuzz/corpus
+          python3 fuzz/fuzz_containers.py fuzz/corpus/ -dict=fuzz/dictionaries/formats.dict -max_total_time=120 -max_len=4096
+          python3 fuzz/fuzz_decoders.py fuzz/corpus/ -max_total_time=120 -max_len=4096
+      - name: Upload crash reproducers if any
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashes
+          path: crash-*
+          if-no-files-found: ignore

@@ -342,7 +342,7 @@ def _decode_and_emit_alpha(
         asm = f"{mn_b} {ALPHA_REG_NAMES[ra]}, 0x{tgt:08x}"
         t_stmt = f"JANUS_MUSTTAIL return A_{tgt:08x}(c);" if tgt in leader_set else f"c->pc = 0x{tgt:08x}u; JANUS_MUSTTAIL return janus_alpha_dispatch(c);"
         f_stmt = f"JANUS_MUSTTAIL return A_{next_va:08x}(c);" if next_va in leader_set else f"c->pc = 0x{next_va:08x}u; JANUS_MUSTTAIL return janus_alpha_dispatch(c);"
-        return asm, f"if ({cond}) {{ {t_stmt} }} {f_stmt}", True
+        return asm, f"if {cond} {{ {t_stmt} }} {f_stmt}", True
 
     b = struct.pack("<I", word)
     raise UnsupportedInstructionError(

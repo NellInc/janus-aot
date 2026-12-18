@@ -1643,7 +1643,7 @@ def list_supported_targets() -> List[Dict[str, str]]:
 
 
 # ---------------------------------------------------------------------------
-# 2. Built-in One-Click Driver Catalog (94 Drivers Across ALL 32 CPU ISAs & 50 of 56 Format Families)
+# 2. Built-in One-Click Driver Catalog (94 Drivers Across ALL 33 CPU ISAs & 50 of 56 Format Families)
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class _BuiltinDriverEntry:
@@ -3104,7 +3104,7 @@ def load_builtin_driver(key: str) -> LoadedDriver:
 
 
 # ---------------------------------------------------------------------------
-# 3. Unified 32-ISA (+ PLC IL) Lifter Dispatch
+# 3. Unified 33-ISA (+ PLC IL) Lifter Dispatch
 # ---------------------------------------------------------------------------
 def _lift_plc_iec61131_driver(
     drv: LoadedDriver,
@@ -3130,6 +3130,13 @@ def _lift_plc_iec61131_driver(
         vmm_services=[],
         unsupported=[],
     )
+
+
+def _lift_pi32v2_adapter(drv: LoadedDriver, prefix: Optional[str] = None, strict: bool = True) -> LiftResult:
+    from .lift_pi32v2 import lift_pi32v2_driver
+    eff = _sanitize_prefix(prefix) if prefix else _sanitize_prefix(drv.name)
+    res, _ = lift_pi32v2_driver(drv, prefix=eff, strict=strict)
+    return res
 
 
 _LIFTER_BY_ARCH: Dict[str, Callable[..., LiftResult]] = {
@@ -3165,6 +3172,7 @@ _LIFTER_BY_ARCH: Dict[str, Callable[..., LiftResult]] = {
     "pic18": lift_pic18_driver,
     "tricore": lift_tricore_driver,
     "msp430": lift_msp430_driver,
+    "pi32v2": _lift_pi32v2_adapter,
     "plc_iec61131": _lift_plc_iec61131_driver,
 }
 
@@ -3183,7 +3191,7 @@ def lift_any_driver(
     prefix: Optional[str] = None,
     strict: bool = True,
 ) -> LiftResult:
-    """Dispatch ANY LoadedDriver across ALL 32 JANUS-AOT CPU ISAs (+ IEC 61131-3 PLC IL) into portable C."""
+    """Dispatch ANY LoadedDriver across ALL 33 JANUS-AOT CPU ISAs (+ IEC 61131-3 PLC IL) into portable C."""
     lifter = _LIFTER_BY_ARCH.get(drv.arch)
     if lifter is None:
         raise ValueError(
@@ -3633,7 +3641,7 @@ def convert_driver(
     android_version: Optional[str] = None,
     harden: bool = False,
 ) -> ConversionReceipt:
-    """Convert any supported driver (32 CPU ISAs + PLC IL / 56 format families) to any of the 144 targets, 100% Rosetta-free."""
+    """Convert any supported driver (33 CPU ISAs + PLC IL / 56 format families) to any of the 144 targets, 100% Rosetta-free."""
     if target not in TARGET_SPECS:
         raise ValueError(
             f"Unsupported target {target!r}; choose from {list(SUPPORTED_TARGETS)}"

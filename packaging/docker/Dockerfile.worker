@@ -1,0 +1,32 @@
+# JANUS-AOT Sprint 90: Rootless Sandboxed Container Worker (UID 65532, zero setuid/setgid)
+FROM python:3.12-slim-bookworm AS builder
+
+WORKDIR /src
+COPY . /src
+RUN pip install --no-cache-dir --upgrade pip build \
+    && python3 -m build --wheel --outdir /wheels .
+
+FROM python:3.12-slim-bookworm AS runtime
+
+LABEL org.opencontainers.image.title="JANUS-AOT Sandboxed Worker" \
+      org.opencontainers.image.source="https://github.com/NellInc/janus-aot" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      clang lld binaryen \
+    && rm -rf /var/lib/apt/lists/* \
+    && find / -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true \
+    && groupadd -g 65532 janus \
+    && useradd -u 65532 -g 65532 -M -s /usr/sbin/nologin janus \
+    && mkdir -p /in /out /tmp && chmod 0755 /in /out
+
+COPY --from=builder /wheels/*.whl /wheels/
+RUN pip install --no-cache-dir /wheels/*.whl && rm -rf /wheels
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    JANUS_NO_ROSETTA=1
+
+USER 65532:65532
+ENTRYPOINT ["janus-aot"]
+CMD ["--help"]

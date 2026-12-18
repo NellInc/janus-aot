@@ -1,0 +1,11 @@
+<!-- JANUS-AOT Sprint 90: Staged WiX v5/v6 Windows MSI Installer Project (Pre-Launch Dry-Run) -->
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <OutputName>janus-aot</OutputName>
+    <InstallerPlatform>$(Platform)</InstallerPlatform>
+    <SuppressValidation>false</SuppressValidation>
+  </PropertyGroup>
+  <Target Name="SignOutput" Condition="'$(SIGNPATH_API_TOKEN)' != ''">
+    <Message Text="Signed via SignPath Foundation / Azure Artifact Signing on human-gated release." Importance="high" />
+  </Target>
+</Project>

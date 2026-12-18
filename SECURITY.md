@@ -2,25 +2,41 @@
 
 ## Supported Versions
 
-Security fixes apply to the latest `0.x` release line of `janus-aot`.
+Security updates apply to the latest `0.x` and upcoming `1.x` release lines of `janus-aot` (`NellInc/janus-aot`) and the public showcase (`NellInc/Janus`, `https://janusrecomp.org`).
 
-## Reporting a Vulnerability
+## Private Reporting Channel
 
-Please report security vulnerabilities privately via the repository security advisory channel or directly to the maintainers before public disclosure. Include:
+Please report security vulnerabilities privately rather than opening public GitHub issues for unpatched flaws:
 
-- Affected module and format/ISA (`formats.py`, `lift_*.py`, `converter_app.py`, `userland_recompiler.py`, `parser_fuzzer_and_host_proxies.py`, or `bt_hid_pqc_firewall.py`).
-- Minimal reproducing binary or command.
-- Observed impact (parser crash, OOM, path traversal, CFI bypass, or proxy fail-open).
+- **Primary channel:** GitHub Security Advisories at `https://github.com/NellInc/janus-aot/security/advisories/new`
+- **Email contact:** `security@janusrecomp.org`
 
-## Security Invariants & Honest Evidence Boundaries
+Include the affected module/ISA/format, a minimal reproducing input or command, and the observed security impact.
 
-- **Bounded parsing:** `formats.py` enforces a 64 MiB image allocation cap (`_MAX_IMAGE_ALLOC_BYTES`), fuzz-tested across 56 format families (`806` adversarial inputs, `0` raw crashes, `0` OOMs).
-- **Web UI boundaries (`converter_app.py`):** Binds to loopback (`127.0.0.1`) by default, rejects raw filesystem path parameters (`_FORBIDDEN_PATH_KEYS`), enforces a 32 MiB upload cap, serves downloads via opaque random tokens without path traversal, and skips auto-execution on untrusted uploaded userland binaries.
-- **`--harden` vs `--fallback-interp`:** Strict fail-closed basic-block CFI is the default. `--harden` enforces deterministic stack canaries (`-11`), CFI allowlists (`-13`), MMIO bounds (`-14`), and loop-budget tripwires (`-15`). Opt-in `--fallback-interp` is strictly mutually exclusive with `--harden`.
-- **Evidence Boundaries:** Clean-room lifted execution, differential certification, QEMU boots, and host interposer tests verify software behavior; they do not replace target-OS code signing, OEM Secure Boot keys, hardware qualification, or regulatory safety certification (`FDA`, `IEC 62304`, `IEC 61508`, `ISO 26262`, `EN 50128/50129`, `DO-178C`, `FCC/CE/ETSI`).
+## Coordinated Disclosure SLAs
 
-## Responsible Use & Dual-Use Scope
+- **Acknowledgment:** Within 48 hours of receipt.
+- **Triage and CVSS 4.0 rating:** Within 5 business days.
+- **Coordinated disclosure embargo:** 90 days (extensible by 14 days for downstream coordination; accelerated to 7 days if active exploitation is verified).
 
-- **Local-only tool:** JANUS-AOT is intended to run locally on binaries the operator lawfully owns or is authorized to interoperate with, repair, preserve, or audit. Do not expose `converter_app.py` directly to the public internet as an unauthenticated upload service.
-- **No signing or Secure Boot circumvention:** Emitted drivers and firmware artifacts are unsigned; target-OS activation requires legitimate user or OEM code-signing keys and entitlements.
-- **Authorized defensive use:** Use for legacy hardware continuity, interoperability, defensive hardening (`--harden`, host protocol interposers), and authorized security research.
+## Threat Model Boundaries
+
+### In Scope
+- Parser or lifter denial-of-service, unbounded allocation, or memory corruption across all 56 binary format families and 33 CPU ISAs (including `Pi32v2` 2/4/6-byte instruction streams).
+- Any `--harden` containment escape across all 10 fault classes (`-11` null-page/spatial bounds/wraparound/W^X/stack guard, `-12` div0/`INT_MIN/-1`, `-13` indirect CFI miss, `-14` loop/rep fuel exhaustion, `-15` disallowed MMIO/privileged syscall/illegal opcode), or any unexpected host import inside zero-import WebAssembly builds.
+- DNS rebinding, CSRF, bearer-auth bypass, path traversal, polyglot XSS, or command injection in `converter_app.py`.
+- Release supply-chain, attestation, or container worker isolation defects (`Dockerfile.worker`, `seccomp-janus.json`).
+
+### Out of Scope
+- Guest application logic bugs confined strictly inside guest linear memory `M[0..L)` with zero host escape.
+- Microarchitectural transient-execution side channels (Spectre/Meltdown/BTB), addressed orthogonally by host hardware/compiler mitigations.
+- Binaries explicitly built or executed with `--no-harden` or opt-in `--fallback-interp`.
+- Target-OS code signing, OEM Secure Boot keys, hardware qualification, or statutory safety certifications (`FDA`, `IEC 62304`, `IEC 61508`, `ISO 26262`, `DO-178C`).
+
+## Container Isolation Note
+
+`packaging/docker/Dockerfile.worker` runs rootless (`UID 65532:65532`) with `--network=none --read-only --cap-drop=ALL --security-opt no-new-privileges:true` and an allowlist-only `seccomp-janus.json` profile blocking `socket`, `connect`, `io_uring_setup`, `ptrace`, `mount`, `bpf`, `userfaultfd`, `keyctl`, `unshare`, and `setns`. Because Linux containers share the host kernel, multi-tenant deployments handling adversarial binaries should run the same worker image under gVisor (`--runtime=runsc`) or Firecracker microVMs.
+
+## Responsible Dual-Use and Digital Preservation Framing
+
+JANUS exists for defensive hardware-driver modernization (retiring unsupported legacy OSes while keeping physical industrial, medical, and laboratory hardware operational), auditable white-box binary verification, and lawful cultural and scientific software preservation without proprietary ROMs or BIOSes. JANUS categorically excludes copyrighted vendor firmware, DRM bypass keys, and malware-evasion or packing features; pull requests targeting offensive obfuscation or unauthorized copyright redistribution are rejected.

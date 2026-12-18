@@ -323,7 +323,7 @@ def test_pass80_frontend_shells_vm_and_mutation_sensitivity():
 
     h_js_path = DOCS_DIR / "handheld_shells.js"
     h_css_path = DOCS_DIR / "handhelds.css"
-    app_js_path = DOCS_DIR / "app.js"
+    app_js_path = ((DOCS_DIR / "js" / "runtime_runners.js") if (DOCS_DIR / "js" / "runtime_runners.js").is_file() else (DOCS_DIR / "app.js"))
 
     for js_file in (h_js_path, app_js_path):
         chk = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True)
