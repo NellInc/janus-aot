@@ -16,7 +16,7 @@ import subprocess
 import pytest
 
 from janus_aot.catalog import ISAS
-from janus_aot.formats import LoadedDriver, SectionInfo
+from janus_aot.formats import LoadedDriver, PdataFunc, SectionInfo
 from janus_aot.lift_pi32v2 import Pi32v2Asm, build_pi32v2_elf32, load_pi32v2_elf32
 from janus_aot.universal_converter import (
     lift_any_driver,
@@ -37,21 +37,32 @@ def _representative_drivers_by_isa():
                 by_isa[arch] = load_builtin_driver(meta["key"])
             except (RuntimeError, FileNotFoundError, OSError):
                 continue
-    # Clean-room minimal probes for ISAs whose builtins are external or standalone-only
-    if "ppc_le" not in by_isa:
-        code = struct.pack("<II", 0x3860002A, 0x4E800020)  # li r3, 42; blr
-        by_isa["ppc_le"] = LoadedDriver(
-            name="ub_ppc_le",
-            source_path="<memory>",
-            sha256="0" * 64,
-            raw_size=len(code),
-            fmt="ELF32",
-            arch="ppc_le",
-            image_base=0x10000,
-            entry_va=0x10000,
-            image=code,
-            sections=[SectionInfo(".text", 0x10000, len(code), len(code), 0x60000020)],
-        )
+    # Clean-room minimal probes for ISAs whose builtins require external files or host cross-compilers
+    fallback_probes = {
+        "ppc_le":  ("ELF32", struct.pack("<II", 0x3860002A, 0x4E800020), False),
+        "ppc_be":  ("ELF32", struct.pack(">II", 0x3860002A, 0x4E800020), False),
+        "mips_be": ("ELF32", struct.pack(">III", 0x2402002A, 0x03E00008, 0x00000000), False),
+        "mips_le": ("ELF32", struct.pack("<III", 0x2402002A, 0x03E00008, 0x00000000), True),
+        "riscv64": ("ELF64", struct.pack("<II", 0x02A00513, 0x00008067), False),
+        "s390x":   ("ELF64", bytes.fromhex("A729002A07FE"), False),
+        "sparc":   ("ELF32", struct.pack(">III", 0x9010202A, 0x81C3E008, 0x01000000), False),
+        "sparc64": ("ELF64", struct.pack(">III", 0x9010202A, 0x81C3E008, 0x01000000), False),
+    }
+    for arch, (fmt, code, need_pdata) in fallback_probes.items():
+        if arch not in by_isa:
+            by_isa[arch] = LoadedDriver(
+                name=f"ub_{arch}",
+                source_path="<memory>",
+                sha256="0" * 64,
+                raw_size=len(code),
+                fmt=fmt,
+                arch=arch,
+                image_base=0x10000,
+                entry_va=0x10000,
+                image=code,
+                sections=[SectionInfo(".text", 0x10000, len(code), len(code), 0x60000020)],
+                pdata_funcs=[PdataFunc(0x10000, 0x10000 + len(code))] if need_pdata else [],
+            )
     if "ia64" not in by_isa:
         # MIB+stop (tmpl 0x11): nop.m 0; nop.i 0; br.ret.sptk.many b0;;
         s0 = 1 << 27
