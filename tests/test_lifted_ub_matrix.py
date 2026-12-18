@@ -61,7 +61,7 @@ def _representative_drivers_by_isa():
                 entry_va=0x10000,
                 image=code,
                 sections=[SectionInfo(".text", 0x10000, len(code), len(code), 0x60000020)],
-                pdata_funcs=[PdataFunc(0x10000, 0x10000 + len(code))] if need_pdata else [],
+                pdata_funcs=[PdataFunc(0x10000, 0x10000 + len(code), 0x10000)] if need_pdata else [],
             )
     if "ia64" not in by_isa:
         # MIB+stop (tmpl 0x11): nop.m 0; nop.i 0; br.ret.sptk.many b0;;
