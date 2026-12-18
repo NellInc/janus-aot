@@ -16,6 +16,7 @@ import subprocess
 import pytest
 
 from janus_aot.catalog import ISAS
+from janus_aot.formats import LoadedDriver, SectionInfo
 from janus_aot.lift_pi32v2 import Pi32v2Asm, build_pi32v2_elf32, load_pi32v2_elf32
 from janus_aot.universal_converter import (
     lift_any_driver,
@@ -26,11 +27,49 @@ from janus_aot.universal_hardening_and_raw_flash import harden_lifted_c
 
 
 def _representative_drivers_by_isa():
+    import struct
+
     by_isa = {}
     for meta in list_builtin_drivers():
         arch = meta.get("arch")
         if arch and arch not in by_isa:
-            by_isa[arch] = load_builtin_driver(meta["key"])
+            try:
+                by_isa[arch] = load_builtin_driver(meta["key"])
+            except (RuntimeError, FileNotFoundError, OSError):
+                continue
+    # Clean-room minimal probes for ISAs whose builtins are external or standalone-only
+    if "ppc_le" not in by_isa:
+        code = struct.pack("<II", 0x3860002A, 0x4E800020)  # li r3, 42; blr
+        by_isa["ppc_le"] = LoadedDriver(
+            name="ub_ppc_le",
+            source_path="<memory>",
+            sha256="0" * 64,
+            raw_size=len(code),
+            fmt="ELF32",
+            arch="ppc_le",
+            image_base=0x10000,
+            entry_va=0x10000,
+            image=code,
+            sections=[SectionInfo(".text", 0x10000, len(code), len(code), 0x60000020)],
+        )
+    if "ia64" not in by_isa:
+        # MIB+stop (tmpl 0x11): nop.m 0; nop.i 0; br.ret.sptk.many b0;;
+        s0 = 1 << 27
+        s1 = 1 << 27
+        s2 = (0x21 << 27) | (4 << 6)
+        bundle = (0x11 | (s0 << 5) | (s1 << 46) | (s2 << 87)).to_bytes(16, "little")
+        by_isa["ia64"] = LoadedDriver(
+            name="ub_ia64",
+            source_path="<memory>",
+            sha256="0" * 64,
+            raw_size=len(bundle),
+            fmt="PE32+",
+            arch="ia64",
+            image_base=0x10000,
+            entry_va=0x10000,
+            image=bundle,
+            sections=[SectionInfo(".text", 0x10000, len(bundle), len(bundle), 0x60000020)],
+        )
     # Add Pi32v2 clean-room ELF32 representative
     if "pi32v2" not in by_isa:
         a = Pi32v2Asm(base_va=0x00010000)

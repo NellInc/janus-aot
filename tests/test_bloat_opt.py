@@ -126,6 +126,12 @@ def test_no_forbidden_tnh_flag_in_repo_and_mutation_rejection() -> None:
 def test_wasm_size_opt_and_all_10_harden_fault_classes(tmp_path: Path) -> None:
     if not shutil.which("node"):
         pytest.skip("node unavailable")
+    from janus_aot.recomp_wasm import find_wasm_clang, find_wasm_ld
+    try:
+        find_wasm_clang()
+        find_wasm_ld()
+    except FileNotFoundError as exc:
+        pytest.skip(f"wasm32 toolchain unavailable on runner: {exc}")
 
     # Build a multi-function hardened module exercising repeated memory/ALU accesses (for ICF + outlining)
     # plus all 10 deterministic --harden fault classes (-11..-15).

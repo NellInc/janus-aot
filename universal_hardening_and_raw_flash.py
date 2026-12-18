@@ -290,12 +290,41 @@ def _extract_cfi_targets(c_source: str, lift: LiftResult) -> List[int]:
 
 
 def _detect_halt_statement(c_source: str) -> str:
-    """Detect the CPU struct halt statement used by this ISA lifter."""
-    if "c->halted" in c_source:
-        return "c->halted = 1;"
-    if "c->halt_flag" in c_source:
+    """Detect the CPU struct halt statement used by this ISA lifter.
+
+    Inspects the actual CPU struct for the lifted block functions rather than
+    naive substring matching against shared `RUNTIME_HEADER` helpers.
+    """
+    from .runtime_h import RUNTIME_HEADER
+
+    hdr_idx = c_source.find(RUNTIME_HEADER)
+    body = c_source[hdr_idx + len(RUNTIME_HEADER):] if hdr_idx >= 0 else c_source
+    # Find the CPU type name used by the lifted block/dispatch functions
+    cpu_type = ""
+    for m in re.finditer(r"\b(janus_[a-z0-9_]+_cpu(?:_t)?)\s*\*\s*c\b", body):
+        cpu_type = m.group(1)
+        break
+    if cpu_type:
+        base = cpu_type[:-2] if cpu_type.endswith("_t") else cpu_type
+        sm = (
+            re.search(rf"\bstruct\s+{re.escape(base)}\s*\{{([^}}]*)\}}", c_source, re.S)
+            or re.search(rf"\btypedef\s+struct(?:\s+[a-zA-Z0-9_]+)?\s*\{{([^}}]*)\}}\s*{re.escape(cpu_type)}\s*;", c_source, re.S)
+        )
+        if sm:
+            fields = sm.group(1)
+            if re.search(r"\bhalted\s*;", fields):
+                return "c->halted = 1;"
+            if re.search(r"\bhalt_flag\s*;", fields):
+                return "c->halt_flag = 1u; c->fault++;"
+            if re.search(r"\bfault\s*;", fields):
+                return "c->fault++;"
+            return "(void)c;"
+
+    if "c->halt_flag" in body:
         return "c->halt_flag = 1u; c->fault++;"
-    if "c->fault" in c_source:
+    if "c->halted" in body:
+        return "c->halted = 1;"
+    if "c->fault" in body:
         return "c->fault++;"
     return "(void)c;"
 
