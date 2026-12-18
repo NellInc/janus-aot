@@ -45,4 +45,3 @@ def test_no_unsafe_rename_fallback(tmp_path, monkeypatch):
     assert exc.value.errno == errno.ENOTSUP
     assert not dest.exists()
     assert not list(tmp_path.glob(".janus-export-*"))
-

@@ -1164,9 +1164,9 @@ def _emit_insn_x64(
         return lines, False
 
     if (mn in ("movsb", "movsw", "movsq", "stosb", "stosw", "stosd", "stosq",
-               "lodsb", "lodsw", "lodsd", "lodsq", "cmpsb", "cmpsw", "cmpsd", "cmpsq",
+               "lodsb", "lodsw", "lodsd", "lodsq", "cmpsb", "cmpsw", "cmpsq",
                "scasb", "scasw", "scasd", "scasq", "insb", "insw", "insd", "outsb", "outsw", "outsd")
-            or (mn == "movsd" and not any(op.type == X.X86_OP_REG and op.reg in XMM_REG_MAP for op in ops))):
+            or (mn in ("movsd", "cmpsd") and not any(op.type == X.X86_OP_REG and op.reg in XMM_REG_MAP for op in ops))):
         lines.extend(_emit_string_op64(pfx, mn))
         return lines, False
 
@@ -2010,9 +2010,14 @@ def _emit_insn_x64(
             )
         return lines, False
 
-    if mn in ("cmpps", "cmppd", "cmpss", "cmpsd") and len(ops) == 3:
+    # Capstone folds common imm8 predicates into the mnemonic (e.g. cmpeqss).
+    # Both spellings use the low three bits of the same trailing byte.
+    if (len(ops) == 2 and mn.startswith("cmp") and mn[-2:] in ("ss", "sd", "ps", "pd")
+            and mn[3:-2] in ("eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord")):
+        mn = "cmp" + mn[-2:]
+    if mn in ("cmpps", "cmppd", "cmpss", "cmpsd") and len(ops) in (2, 3):
         d = _xmm_idx(ops[0])
-        imm = ops[2].imm & 7
+        imm = ins.raw[-1] & 7
         cmp_ops = {
             0: "(_a == _b)", 1: "(_a < _b)", 2: "(_a <= _b)", 3: "(_a != _a || _b != _b)",
             4: "(_a != _b)", 5: "!(_a < _b)", 6: "!(_a <= _b)", 7: "(_a == _a && _b == _b)",
@@ -3137,77 +3142,6 @@ def _emit_insn_x64(
             w = f"janus_x64_xmm_lo[{d}]" if imm < 4 else f"janus_x64_xmm_hi[{d}]"
             sh = (imm & 3) * 16
             lines.append(f"    {w} = ({w} & ~(0xFFFFull << {sh}u)) | ((({src_e}) & 0xFFFFull) << {sh}u);")
-        return lines, False
-
-    if mn in (
-        "cmpeqsd", "cmpltsd", "cmplesd", "cmpunordsd", "cmpneqsd", "cmpnltsd", "cmpnlesd", "cmpordsd",
-        "cmpeqss", "cmpltss", "cmpless", "cmpunordss", "cmpneqss", "cmpnltss", "cmpnless", "cmpordss",
-    ) and len(ops) == 2:
-        d = _xmm_idx(ops[0])
-        is_sd = mn.endswith("sd")
-        pred = mn[3:-2]
-        if is_sd:
-            s_expr = f"janus_x64_xmm_lo[{_xmm_idx(ops[1])}]" if ops[1].type == X.X86_OP_REG else f"janus_x64_mem_r64(c->bus, {_ea_expr64(ins, ops[1])})"
-            cond_map = {
-                "eq": "(_da == _db)", "lt": "(_da < _db)", "le": "(_da <= _db)",
-                "unord": "((_da != _da) || (_db != _db))",
-                "neq": "!(_da == _db)", "nlt": "!(_da < _db)", "nle": "!(_da <= _db)",
-                "ord": "((_da == _da) && (_db == _db))",
-            }
-            lines.append(
-                f"    {{ double _da = x64_u64_f64(janus_x64_xmm_lo[{d}]), _db = x64_u64_f64({s_expr}); "
-                f"janus_x64_xmm_lo[{d}] = ({cond_map[pred]}) ? ~0ull : 0ull; }}"
-            )
-        else:
-            s_expr = f"(uint32_t)janus_x64_xmm_lo[{_xmm_idx(ops[1])}]" if ops[1].type == X.X86_OP_REG else f"janus_x64_mem_r32(c->bus, {_ea_expr64(ins, ops[1])})"
-            cond_map = {
-                "eq": "(_fa == _fb)", "lt": "(_fa < _fb)", "le": "(_fa <= _fb)",
-                "unord": "((_fa != _fa) || (_fb != _fb))",
-                "neq": "!(_fa == _fb)", "nlt": "!(_fa < _fb)", "nle": "!(_fa <= _fb)",
-                "ord": "((_fa == _fa) && (_fb == _fb))",
-            }
-            lines.append(
-                f"    {{ float _fa = x64_u32_f32((uint32_t)janus_x64_xmm_lo[{d}]), _fb = x64_u32_f32({s_expr}); "
-                f"x64_xmm_w32({d}u, 0u, ({cond_map[pred]}) ? 0xFFFFFFFFu : 0u); }}"
-            )
-        return lines, False
-
-    if mn in (
-        "cmpeqps", "cmpltps", "cmpleps", "cmpunordps", "cmpneqps", "cmpnltps", "cmpnleps", "cmpordps",
-        "cmpeqpd", "cmpltpd", "cmplepd", "cmpunordpd", "cmpneqpd", "cmpnltpd", "cmpnlepd", "cmpordpd",
-    ) and len(ops) == 2:
-        d = _xmm_idx(ops[0])
-        lo_e, hi_e = _read_xmm128(ops[1])
-        is_pd = mn.endswith("pd")
-        pred = mn[3:-2]
-        if is_pd:
-            cond_map = {
-                "eq": "(_da == _db)", "lt": "(_da < _db)", "le": "(_da <= _db)",
-                "unord": "((_da != _da) || (_db != _db))",
-                "neq": "!(_da == _db)", "nlt": "!(_da < _db)", "nle": "!(_da <= _db)",
-                "ord": "((_da == _da) && (_db == _db))",
-            }
-            lines.append(
-                f"    {{ double _da0 = x64_u64_f64(janus_x64_xmm_lo[{d}]), _db0 = x64_u64_f64({lo_e}); "
-                f"double _da1 = x64_u64_f64(janus_x64_xmm_hi[{d}]), _db1 = x64_u64_f64({hi_e}); "
-                f"double _da = _da0, _db = _db0; uint64_t _r0 = ({cond_map[pred]}) ? ~0ull : 0ull; "
-                f"_da = _da1; _db = _db1; uint64_t _r1 = ({cond_map[pred]}) ? ~0ull : 0ull; "
-                f"janus_x64_xmm_lo[{d}] = _r0; janus_x64_xmm_hi[{d}] = _r1; }}"
-            )
-        else:
-            cond_map = {
-                "eq": "(_fa == _fb)", "lt": "(_fa < _fb)", "le": "(_fa <= _fb)",
-                "unord": "((_fa != _fa) || (_fb != _fb))",
-                "neq": "!(_fa == _fb)", "nlt": "!(_fa < _fb)", "nle": "!(_fa <= _fb)",
-                "ord": "((_fa == _fa) && (_fb == _fb))",
-            }
-            lines.append(
-                f"    {{ uint64_t _slo = {lo_e}, _shi = {hi_e}; "
-                f"for (unsigned _l = 0u; _l < 4u; ++_l) {{ "
-                f"float _fa = x64_u32_f32(x64_xmm_r32({d}u, _l)); "
-                f"float _fb = x64_u32_f32((uint32_t)(((_l < 2u) ? _slo : _shi) >> ((_l & 1u) * 32u))); "
-                f"x64_xmm_w32({d}u, _l, ({cond_map[pred]}) ? 0xFFFFFFFFu : 0u); }} }}"
-            )
         return lines, False
 
     if mn == "pcmpgtb" and len(ops) == 2:

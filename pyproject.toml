@@ -23,6 +23,8 @@ dev = [
 janus-aot = "janus_aot.cli:main"
 
 [tool.setuptools]
+# Fixture trees are explicit package data, not Python namespace packages.
+include-package-data = false
 package-dir = { "janus_aot" = "." }
 packages = ["janus_aot"]
 

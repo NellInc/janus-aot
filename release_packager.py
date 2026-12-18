@@ -9,6 +9,7 @@ Clean-room Apache-2.0 implementation. Zero Rosetta (`JANUS_NO_ROSETTA=1`).
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import errno
 import hashlib
 import os
@@ -19,7 +20,9 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import time
 from typing import Any, Dict, List
 
 from . import __version__
@@ -36,6 +39,109 @@ def _sha256_file(path: pathlib.Path) -> str:
     return h.hexdigest()
 
 
+def _verify_payloads(stage: pathlib.Path, wheel: pathlib.Path, sdist: pathlib.Path) -> None:
+    """Compare both archives against the staged inputs, before issuing checksums."""
+    payload = [*stage.glob("*.py"), *stage.glob("fixtures_*/**/*")]
+    expected = {p.relative_to(stage).as_posix(): p for p in payload if p.is_file()}
+    with zipfile.ZipFile(wheel) as archive:
+        remaining = expected.copy()
+        for entry in archive.infolist():
+            if entry.is_dir() or not entry.filename.startswith("janus_aot/"):
+                continue
+            name = entry.filename.removeprefix("janus_aot/")
+            path = remaining.pop(name, None)
+            if path is None or archive.read(entry) != path.read_bytes():
+                raise RuntimeError(f"Unexpected or changed wheel payload: {name}")
+        if remaining:
+            raise RuntimeError(f"Missing wheel payload: {min(remaining)}")
+
+    with tarfile.open(sdist, "r:gz") as archive:
+        root = f"janus_aot-{__version__}/"
+        remaining = expected.copy()
+        if (stage / "pyproject.toml").is_file():
+            remaining["pyproject.toml"] = stage / "pyproject.toml"
+        for member in archive:
+            if member.isdir():
+                continue
+            if not member.name.startswith(root) or not member.isfile():
+                raise RuntimeError(f"Unexpected sdist member: {member.name}")
+            name = member.name.removeprefix(root)
+            if name != "pyproject.toml" and not name.startswith("fixtures_") and not name.endswith(".py"):
+                continue
+            path = remaining.pop(name, None)
+            if (path is None or member.size != path.stat().st_size
+                    or archive.extractfile(member).read() != path.read_bytes()):
+                raise RuntimeError(f"Unexpected or changed sdist payload: {name}")
+        if remaining:
+            raise RuntimeError(f"Missing sdist payload: {min(remaining)}")
+
+
+def _build_env() -> dict[str, str]:
+    # Preserve the interpreter's existing cache layout. Redirecting it into a
+    # fresh directory forces a cold rebuild of Python, pip and setuptools caches.
+    # The package itself is only built and installed in disposable locations.
+    env = os.environ.copy()
+    env.pop("PYTHONDONTWRITEBYTECODE", None)
+    return env
+
+
+def _verify_installs(td: pathlib.Path, wheel: pathlib.Path, sdist: pathlib.Path) -> tuple[bool, bool, bool]:
+    """Rebuild the source archive with the same backend, then test both in fresh environments."""
+    env = {k: v for k, v in _build_env().items()
+           if k not in {"PYTHONPATH", "PYTHONHOME", "PIP_TARGET", "PIP_PREFIX", "PIP_USER"}}
+
+    def run(*argv):
+        return subprocess.run(argv, cwd=td, env=env, check=True,
+                              capture_output=True, text=True, timeout=180)
+
+    rebuilt = td / "from-sdist"
+    run(sys.executable, "-I", "-m", "pip", "wheel", "--no-cache-dir", "--no-deps",
+        "--no-build-isolation", "--wheel-dir", str(rebuilt), str(sdist))
+    versions_ok, smoke_ok = True, True
+    outputs = []
+    for label, artifact in (("wheel", wheel), ("sdist", rebuilt / wheel.name)):
+        venv_dir = td / label
+        run(sys.executable, "-I", "-m", "venv", str(venv_dir))
+        win = os.name == "nt"
+        bindir = venv_dir / ("Scripts" if win else "bin")
+        py_bin = str(bindir / ("python.exe" if win else "python"))
+        cli_bin = str(bindir / ("janus-aot.exe" if win else "janus-aot"))
+        run(py_bin, "-I", "-m", "pip", "install", str(artifact))
+        run(py_bin, "-I", "-m", "pip", "check")
+        hp = run(cli_bin, "--help")
+        run(cli_bin, "recomp-userland", "--help")
+        output = td / f"{label}.c"
+        run(cli_bin, "lift", "unix_v7_pdp11_aout", "--out", str(output))
+        outputs.append(output.read_bytes())
+        smoke_ok &= "JANUS-AOT" in hp.stdout and bool(outputs[-1])
+        vp = run(py_bin, "-I", "-c",
+                 "import janus_aot, importlib.metadata as m; "
+                 "print(janus_aot.__version__, m.version('janus-aot'))")
+        versions_ok &= vp.stdout.split() == [__version__, __version__]
+    return smoke_ok, versions_ok, outputs[0] == outputs[1]
+
+
+# Run each declared PEP 517 hook in the process we actually time out. A CLI
+# frontend would leave its backend child writing into a discarded build tree.
+_BUILD_HOOK = """
+import sys, tomllib
+from build import check_dependency
+from setuptools import build_meta
+
+kind, option, output = sys.argv[1:]
+with open("pyproject.toml", "rb") as config:
+    system = tomllib.load(config)["build-system"]
+if option != "--outdir" or system["build-backend"] != "setuptools.build_meta" or "backend-path" in system:
+    raise SystemExit("JANUS requires the setuptools.build_meta backend")
+requirements = set(system["requires"])
+requirements.update(getattr(build_meta, "get_requires_for_build_" + kind)())
+missing = sorted(dep for req in requirements for dep in check_dependency(req))
+if missing:
+    raise SystemExit(f"Missing build dependencies: {missing}")
+getattr(build_meta, "build_" + kind)(output)
+"""
+
+
 def build_release_bundle(
     out_dir: str | pathlib.Path,
     *,
@@ -45,12 +151,57 @@ def build_release_bundle(
     """Build warning-free PEP 517 wheel + sdist, SHA256SUMS.txt, and release_manifest.json."""
     pkg_dir = pathlib.Path(pkg_dir).resolve() if pkg_dir is not None else pathlib.Path(__file__).resolve().parent
     out_p = pathlib.Path(out_dir).resolve()
-    out_p.mkdir(parents=True, exist_ok=True)
     if any(out_p.glob("janus_aot-*.whl")) or any(out_p.glob("janus_aot-*.tar.gz")) or any(
         os.path.lexists(out_p / n) for n in ("release_manifest.json", "SHA256SUMS.txt")
     ):
         raise FileExistsError("Choose a clean output directory; existing release files are preserved")
 
+    existing = out_p.is_dir()
+    parent = out_p if existing else out_p.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(os.fsencode(out_p.name)).hexdigest()[:24]
+    reservation = parent / f".janus-release-{key}"
+    # mkdir is an exclusive, process-independent claim. Never clean up another
+    # builder's reservation, even if it looks abandoned.
+    reservation.mkdir(mode=0o700)
+    try:
+        staged = Path(reservation / "bundle")
+        staged.mkdir()
+        result = _build_bundle(pkg_dir, staged, out_p, verify_venv)
+        if not result["warning_free_build"] or (verify_venv and not result["passed"]):
+            return result
+        if not existing:
+            staged.rename(out_p)
+        else:
+            _publish_into_existing(staged, out_p, result)
+        return result
+    finally:
+        shutil.rmtree(reservation)
+
+
+def _publish_into_existing(staged: pathlib.Path, dest: pathlib.Path, manifest: Dict[str, Any]) -> None:
+    # Existing directories may contain unrelated user files. Link only completed
+    # files, exclusively, with the manifest last as the commit record.
+    names = [item["filename"] for item in manifest["artifacts"]]
+    names.extend(("SHA256SUMS.txt", "release_manifest.json"))
+    linked = []
+    try:
+        for name in names:
+            os.link(staged / name, dest / name)
+            linked.append(name)
+    except BaseException:
+        for name in reversed(linked):
+            try:
+                target = dest / name
+                if os.path.samestat(target.lstat(), (staged / name).stat()):
+                    target.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+
+
+def _build_bundle(pkg_dir: pathlib.Path, out_p: pathlib.Path, final: pathlib.Path,
+                  verify_venv: bool) -> Dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="janus_rel_stage_") as td_str:
         td = pathlib.Path(td_str)
         stage = td / "pkg_stage"
@@ -65,23 +216,45 @@ def build_release_bundle(
             elif p.is_dir() and (p.name == "ci" or p.name.startswith("fixtures_")):
                 _stage_data(p, stage / p.name)
 
-        bproc = subprocess.run(
-            [sys.executable, "-B", "-m", "build", "--wheel", "--sdist", "--no-isolation", "--outdir", str(out_p), str(stage)],
-            capture_output=True,
-            text=True,
-            timeout=180,
-        )
-        combined = bproc.stdout + bproc.stderr
-        if bproc.returncode != 0:
-            raise RuntimeError(f"Release build failed:\n{combined[-1500:]}")
-        warning_free = ("SetuptoolsDeprecationWarning" not in combined and "DeprecationWarning" not in combined)
+        # The backend writes egg-info and build/ under its source root. Keep
+        # both hooks isolated, including outputs, under one wall-clock budget.
+        wheel_stage = td / "wheel_source"
+        _stage_data(stage, wheel_stage)
+        deadline = time.monotonic() + 180
 
+        def build(kind, source, pattern):
+            with tempfile.TemporaryDirectory(dir=out_p.parent, prefix=kind) as build_dir:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError(f"Release build exhausted its 180s budget before {kind}")
+                try:
+                    bproc = subprocess.run(
+                        [sys.executable, "-P", "-c", _BUILD_HOOK, kind, "--outdir", build_dir],
+                        cwd=source, env=_build_env(), capture_output=True, text=True, timeout=remaining,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    raise RuntimeError(f"Release build exceeded its 180s budget during {kind}") from exc
+                combined = bproc.stdout + bproc.stderr
+                if bproc.returncode != 0:
+                    raise RuntimeError(f"Release {kind} build failed:\n{combined[-1500:]}")
+                matches = list(pathlib.Path(build_dir).glob(pattern))
+                if len(matches) != 1 or matches[0].is_symlink() or not matches[0].is_file():
+                    raise RuntimeError(f"Expected exactly one regular {kind} artifact")
+                matches[0].rename(out_p / matches[0].name)
+                return "warning:" not in combined.casefold() and "DeprecationWarning" not in combined
+
+        with ThreadPoolExecutor(max_workers=2) as hooks:
+            wheel_job = hooks.submit(build, "wheel", wheel_stage, "janus_aot-*.whl")
+            source_job = hooks.submit(build, "sdist", stage, "janus_aot-*.tar.gz")
+            clean_wheel, clean_source = wheel_job.result(), source_job.result()
+        warning_free = clean_wheel and clean_source
         wheels = sorted(out_p.glob("janus_aot-*.whl"))
         sdists = sorted(out_p.glob("janus_aot-*.tar.gz"))
         if len(wheels) != 1 or len(sdists) != 1:
             raise RuntimeError(f"Expected 1 wheel and 1 sdist, found wheels={wheels}, sdists={sdists}")
         whl, sdist = wheels[0], sdists[0]
 
+        _verify_payloads(stage, whl, sdist)
         artifacts: List[Dict[str, Any]] = []
         sum_lines: List[str] = []
         for art in (whl, sdist):
@@ -96,32 +269,9 @@ def build_release_bundle(
         sums_path = out_p / "SHA256SUMS.txt"
         sums_path.write_text("\n".join(sum_lines) + "\n", encoding="utf-8")
 
-        with zipfile.ZipFile(whl) as archive:
-            for p in stage.glob("fixtures_*/**/*"):
-                if p.is_file() and archive.read("janus_aot/" + p.relative_to(stage).as_posix()) != p.read_bytes():
-                    raise RuntimeError(f"Wrong wheel fixture: {p.name}")
-        venv_ok = cli_version_ok = None
+        venv_ok = cli_version_ok = parity_ok = None
         if verify_venv:
-            venv_dir = td / "venv"
-            env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}}
-
-            def run(*argv):
-                return subprocess.run(argv, cwd=td, env=env, check=True,
-                                      capture_output=True, text=True, timeout=180)
-
-            run(sys.executable, "-I", "-m", "venv", str(venv_dir))
-            win = os.name == "nt"
-            bindir = venv_dir / ("Scripts" if win else "bin")
-            py_bin = str(bindir / ("python.exe" if win else "python"))
-            cli_bin = str(bindir / ("janus-aot.exe" if win else "janus-aot"))
-            run(py_bin, "-I", "-m", "pip", "install", str(whl))
-            run(py_bin, "-I", "-m", "pip", "check")
-            hp = run(cli_bin, "--help")
-            run(cli_bin, "recomp-userland", "--help")
-            run(cli_bin, "lift", "unix_v7_pdp11_aout", "--out", str(td / "lifted.c"))
-            venv_ok = "JANUS-AOT" in hp.stdout and (td / "lifted.c").stat().st_size > 0
-            vp = run(py_bin, "-I", "-c", "import janus_aot; print(janus_aot.__version__)")
-            cli_version_ok = vp.stdout.strip() == __version__
+            venv_ok, cli_version_ok, parity_ok = _verify_installs(td, whl, sdist)
 
     dockerfile_p = pkg_dir / "Dockerfile"
     ci_yaml_p = pkg_dir / "ci" / "github-actions-janus-aot.yml"
@@ -146,14 +296,15 @@ def build_release_bundle(
         "license": "Apache-2.0",
         "warning_free_build": warning_free,
         "artifacts": artifacts,
-        "sha256sums_file": str(sums_path),
-        "install_check": "skipped" if not verify_venv else ("passed" if venv_ok and cli_version_ok else "failed"),
+        "sha256sums_file": str(final / sums_path.name),
+        "install_check": "skipped" if not verify_venv else ("passed" if venv_ok and cli_version_ok and parity_ok else "failed"),
         "venv_install_verified": venv_ok,
+        "wheel_sdist_lift_parity": parity_ok,
         "installed_version_matches": cli_version_ok,
         "dockerfile_valid": dockerfile_ok,
         "ci_workflow_valid": ci_yaml_ok,
         "oss_docs_present": oss_docs_ok,
-        "passed": bool(warning_free and venv_ok and cli_version_ok and dockerfile_ok and ci_yaml_ok and oss_docs_ok),
+        "passed": bool(warning_free and venv_ok and cli_version_ok and parity_ok and dockerfile_ok and ci_yaml_ok and oss_docs_ok),
     }
     (out_p / "release_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
@@ -163,6 +314,9 @@ def verify_pass39_release_packaging() -> Dict[str, Any]:
     """Verify Pass 39: full release bundle build (wheel+sdist+SHA256SUMS), venv install, Docker & CI."""
     with tempfile.TemporaryDirectory(prefix="janus_pass39_rel_") as td_str:
         res = build_release_bundle(pathlib.Path(td_str) / "dist", verify_venv=True)
+        if not res["passed"]:
+            # A declined bundle has no published files to reopen.
+            return {**res, "sha256sums_verified": False, "sha256_tamper_control_caught": False}
         # Verify SHA256SUMS.txt matches artifacts on disk (and mutation catches tampering)
         sums_lines = pathlib.Path(res["sha256sums_file"]).read_text(encoding="utf-8").strip().splitlines()
         digests_match = True

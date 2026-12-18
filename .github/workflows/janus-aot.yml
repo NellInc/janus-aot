@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        os: [macos-15, ubuntu-24.04, windows-2022]
     runs-on: ${{ matrix.os }}
     env:
       PYTHONDONTWRITEBYTECODE: "1"
@@ -32,12 +32,17 @@ jobs:
         run: |
           python -m pip install --upgrade pip "setuptools>=77.0" build pytest
           python -m pip install -e ".[dev]"
-      - name: Build PEP 517 wheel & verify zero warnings
+      - name: Test native exclusive exports and release payloads
+        run: python -B -m pytest -p no:cacheprovider -q tests/test_export_race.py tests/test_release_distribution.py
+      - name: Verify wheel and source installs in separate environments
+        if: runner.os != 'Windows'
         run: |
           python -B -m janus_aot.cli package-release --out-dir dist-release --verify
       - name: Run fast smoke tier
+        if: runner.os != 'Windows'
         run: |
           python -B -m pytest -p no:cacheprovider -m fast -v tests/
       - name: Check compiler semantics, export guards and demo controls
+        if: runner.os != 'Windows'
         run: |
           python -B -m pytest -p no:cacheprovider -q tests/test_certification_integrity.py tests/test_conversion_contract.py tests/test_recompiler_cpu_contract.py tests/test_recomp_demo_controls.py tests/test_target_selection.py
