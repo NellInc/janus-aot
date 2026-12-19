@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing GitHub Release tag to attach binaries to (e.g. v1.2.0)"
+        description: "Existing GitHub Release tag to attach binaries to (e.g. v1.3.0)"
         required: true
-        default: "v1.2.0"
+        default: "v1.3.0"
 
 permissions:
   contents: read
@@ -137,23 +137,122 @@ jobs:
     needs: build-binary
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
           path: all-bins
           merge-multiple: true
-      - name: Compute SHA256SUMS-binaries.txt and upload to GitHub Release
+      - name: Build and verify Linux .deb and .rpm packages via SHA-256-pinned nfpm
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          mkdir -p "$RUNNER_TEMP/nfpm"
+          curl -fsSL -o "$RUNNER_TEMP/nfpm/nfpm.tar.gz" \
+            "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz"
+          echo "494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15  $RUNNER_TEMP/nfpm/nfpm.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/nfpm/nfpm.tar.gz" -C "$RUNNER_TEMP/nfpm" nfpm
+          NFPM="$RUNNER_TEMP/nfpm/nfpm"
+          chmod +x "$NFPM" all-bins/janus-aot-macos-arm64 all-bins/janus-aot-linux-x86_64
+
+          export JANUS_VERSION="$VER"
+          export NFPM_ARCH="amd64"
+          export JANUS_BIN_PATH="all-bins/janus-aot-linux-x86_64"
+          "$NFPM" package -p deb -f packaging/linux/nfpm.yaml -t "all-bins/janus-aot_${VER}_amd64.deb"
+          "$NFPM" package -p rpm -f packaging/linux/nfpm.yaml -t "all-bins/janus-aot-${VER}-1.x86_64.rpm"
+
+          # Live install and verify the built .deb package
+          dpkg-deb --info "all-bins/janus-aot_${VER}_amd64.deb"
+          dpkg-deb --contents "all-bins/janus-aot_${VER}_amd64.deb"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rpm "./all-bins/janus-aot_${VER}_amd64.deb"
+          /usr/bin/janus-aot --help | grep -q "JANUS-AOT"
+          /usr/bin/janus-aot catalog | python3 -c 'import json, sys; d=json.load(sys.stdin); sys.exit(len(d["targets"]) < 144 or len(d["builtins"]) < 94)'
+
+          # Inspect and verify the built .rpm package
+          rpm -qp --info "all-bins/janus-aot-${VER}-1.x86_64.rpm"
+          rpm -qpl "all-bins/janus-aot-${VER}-1.x86_64.rpm" | grep -q "^/usr/bin/janus-aot$"
+
+          # Render exact SHA-256-pinned Homebrew formula and AUR PKGBUILD artifacts
+          MAC_SHA="$(sha256sum all-bins/janus-aot-macos-arm64 | awk '{print $1}')"
+          LIN_SHA="$(sha256sum all-bins/janus-aot-linux-x86_64 | awk '{print $1}')"
+          LIC_SHA="$(sha256sum LICENSE | awk '{print $1}')"
+          NOT_SHA="$(sha256sum THIRD_PARTY_NOTICES.md | awk '{print $1}')"
+          python3 - "$VER" "$MAC_SHA" "$LIN_SHA" "$LIC_SHA" "$NOT_SHA" <<'PY'
+          import pathlib, sys
+          ver, mac_sha, lin_sha, lic_sha, not_sha = sys.argv[1:6]
+          rb = f'''class JanusAot < Formula
+            desc "Clean-room universal AOT kernel driver, firmware, and userland binary recompiler"
+            homepage "https://janusrecomp.org"
+            version "{ver}"
+            license "Apache-2.0"
+
+            on_macos do
+              on_arm do
+                url "https://github.com/NellInc/janus-aot/releases/download/v{ver}/janus-aot-macos-arm64", using: :nounzip
+                sha256 "{mac_sha}"
+              end
+            end
+
+            on_linux do
+              on_intel do
+                url "https://github.com/NellInc/janus-aot/releases/download/v{ver}/janus-aot-linux-x86_64", using: :nounzip
+                sha256 "{lin_sha}"
+              end
+            end
+
+            def install
+              if OS.mac?
+                bin.install "janus-aot-macos-arm64" => "janus-aot"
+              else
+                bin.install "janus-aot-linux-x86_64" => "janus-aot"
+              end
+            end
+
+            test do
+              assert_match "JANUS-AOT", shell_output("#{{bin}}/janus-aot --help")
+              out = shell_output("#{{bin}}/janus-aot catalog")
+              assert_match "\\"targets\\"", out
+            end
+          end
+          '''
+          pathlib.Path("all-bins/janus-aot.rb").write_text(rb, encoding="utf-8")
+          pkg = pathlib.Path("packaging/linux/PKGBUILD").read_text(encoding="utf-8")
+          lines = []
+          for ln in pkg.splitlines():
+              if ln.startswith("pkgver="):
+                  lines.append(f"pkgver={ver}")
+              elif ln.startswith("sha256sums="):
+                  lines.append(f"sha256sums=('{lin_sha}' '{lic_sha}' '{not_sha}')")
+              else:
+                  lines.append(ln)
+          pathlib.Path("all-bins/PKGBUILD").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+      - name: Compute SHA256SUMS-binaries.txt and upload all assets to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="$GITHUB_REF_NAME"
+          set -euo pipefail
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
           cd all-bins
-          chmod +x janus-aot-macos-arm64 janus-aot-linux-x86_64
-          sha256sum janus-aot-macos-arm64 janus-aot-linux-x86_64 janus-aot-windows-x86_64.exe > SHA256SUMS-binaries.txt
+          sha256sum \
+            janus-aot-macos-arm64 \
+            janus-aot-linux-x86_64 \
+            janus-aot-windows-x86_64.exe \
+            "janus-aot_${VER}_amd64.deb" \
+            "janus-aot-${VER}-1.x86_64.rpm" > SHA256SUMS-binaries.txt
           cat SHA256SUMS-binaries.txt
           gh release upload "$TAG" \
             janus-aot-macos-arm64 \
             janus-aot-linux-x86_64 \
             janus-aot-windows-x86_64.exe \
+            "janus-aot_${VER}_amd64.deb" \
+            "janus-aot-${VER}-1.x86_64.rpm" \
+            janus-aot.rb \
+            PKGBUILD \
             SHA256SUMS-binaries.txt \
             --clobber \
             --repo "${{ github.repository }}"
@@ -164,4 +263,27 @@ jobs:
             all-bins/janus-aot-macos-arm64
             all-bins/janus-aot-linux-x86_64
             all-bins/janus-aot-windows-x86_64.exe
+            all-bins/janus-aot_*.deb
+            all-bins/janus-aot-*.rpm
             all-bins/SHA256SUMS-binaries.txt
+      - name: Optional automated Homebrew tap update (NellInc/homebrew-tap)
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAP_TOKEN:-}" ]; then
+            echo "HOMEBREW_TAP_TOKEN not configured; rendered Formula/janus-aot.rb uploaded to release assets."
+            exit 0
+          fi
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/NellInc/homebrew-tap.git" "$RUNNER_TEMP/homebrew-tap"
+          cp all-bins/janus-aot.rb "$RUNNER_TEMP/homebrew-tap/Formula/janus-aot.rb"
+          cd "$RUNNER_TEMP/homebrew-tap"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet Formula/janus-aot.rb; then
+            git add Formula/janus-aot.rb
+            git commit -m "janus-aot ${VER}"
+            git push origin HEAD:main
+          fi

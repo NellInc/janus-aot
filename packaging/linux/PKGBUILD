@@ -1,0 +1,23 @@
+# Maintainer: Eleanor 'Nell' Watson <security@janusrecomp.org>
+pkgname=janus-aot-bin
+pkgver=1.3.0
+pkgrel=1
+pkgdesc="Clean-room Apache-2.0 universal AOT binary recompiler across 33 CPU ISAs, 56 formats, and 144 targets"
+arch=('x86_64')
+url="https://janusrecomp.org"
+license=('Apache-2.0')
+provides=('janus-aot')
+conflicts=('janus-aot')
+options=('!strip')
+source=(
+  "janus-aot-linux-x86_64-${pkgver}::https://github.com/NellInc/janus-aot/releases/download/v${pkgver}/janus-aot-linux-x86_64"
+  "LICENSE-${pkgver}::https://raw.githubusercontent.com/NellInc/janus-aot/v${pkgver}/LICENSE"
+  "THIRD_PARTY_NOTICES-${pkgver}.md::https://raw.githubusercontent.com/NellInc/janus-aot/v${pkgver}/THIRD_PARTY_NOTICES.md"
+)
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+package() {
+  install -Dm755 "${srcdir}/janus-aot-linux-x86_64-${pkgver}" "${pkgdir}/usr/bin/janus-aot"
+  install -Dm644 "${srcdir}/LICENSE-${pkgver}" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "${srcdir}/THIRD_PARTY_NOTICES-${pkgver}.md" "${pkgdir}/usr/share/doc/${pkgname}/THIRD_PARTY_NOTICES.md"
+}
