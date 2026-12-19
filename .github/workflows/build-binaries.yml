@@ -284,7 +284,7 @@ jobs:
             --clobber \
             --repo "${{ github.repository }}"
       - name: Generate SLSA Level 2 build provenance attestations
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             all-bins/janus-aot-macos-arm64

@@ -142,7 +142,7 @@ jobs:
             test "$(remote_digest "$status")" = "$DIGEST"
           done
       - name: Generate SLSA Level 2 container provenance attestation
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-name: ghcr.io/nellinc/janus-aot
           subject-digest: ${{ steps.image.outputs.digest }}
