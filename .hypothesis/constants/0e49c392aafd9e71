@@ -1,0 +1,4 @@
+# file: /Users/nellwatson/.gemini/antigravity/brain/3f945c6e-f011-46eb-8c04-9ad3309c47f3/scratch/p82_repos/janus-aot/formats_jieli.py
+# hypothesis_version: 6.148.7
+
+[b'\x00', b'AC79BLID', b'FWSC', b'JLBT', 112, 125, 126, 241, 255, 4129, 32768, 65535, 65536, 4294967295, '.boot_entry', '.boot_text', '.text', '<16sIIIHH', '<4sHHIH', '<4sHIIIH', '<H', '<HHIHH', '<HIIIH', '<memory>', 'JIELI_FWSC', 'JIELI_RAW_FLASH', 'ac79', 'ascii', 'boot_entry', 'boot_normal', 'entry', 'jieli_package.fwsc', 'jieli_raw_flash.bin', 'pi32v2', 'replace']

@@ -50,6 +50,8 @@ PASS76_12_WASMS = [
 
 
 def _extract_js_object(app_js: Path, const_name: str) -> dict:
+    from janus_aot.tests._frontend_js import resolve_js_const_path
+    app_js = resolve_js_const_path(app_js.parent, const_name)
     """Extract a top-level const object literal from docs/app.js via Node vm."""
     script = (
         "const fs=require('fs'),vm=require('vm');"
@@ -80,6 +82,8 @@ def _extract_site_data(data_js: Path) -> dict:
 
 
 def _extract_isa_ids(app_js: Path) -> list[str]:
+    from janus_aot.tests._frontend_js import resolve_js_const_path
+    app_js = resolve_js_const_path(app_js.parent, "ISA_CATALOG")
     txt = app_js.read_text(encoding="utf-8").replace("\r\n", "\n")
     s = txt.index("const ISA_CATALOG = [")
     e = txt.index("\n  ];", s)
@@ -173,7 +177,7 @@ def _validate_pass76_frontend(
     )
 
     for asset in ("styles.css", "navigation.js", "data/janus-data.js", "app.js"):
-        assert re.search(rf"{re.escape(asset)}\?v=(7[6-9]|[89]\d)", index_txt), (
+        assert re.search(rf"{re.escape(asset)}\?v=(7[6-9]|[89]\d|\d\d\d+)", index_txt), (
             f"Missing Pass 76+ cache-busting query string (?v>=76) for {asset}"
         )
 
@@ -183,13 +187,14 @@ def _validate_pass76_frontend(
     assert re.search(r"Browse (11[6-9]|1[2-9]\d|[2-9]\d\d) demos", index_txt), (
         "Demo browser button must advertise Browse >= 116 demos"
     )
-    assert "(86 live zero-import" not in index_txt, "Stale '86 live' count must be removed from footer"
-    assert re.search(r"\((11[6-9]|1[2-9]\d) live zero-import <code>\.wasm</code> demos\)", index_txt), (
+    idx_clean = re.sub(r"<!--.*?-->", "", index_txt, flags=re.S)
+    assert "(86 live zero-import" not in idx_clean, "Stale '86 live' count must be removed from footer"
+    assert re.search(r"\((11[6-9]|1[2-9]\d) live zero-import (?:<code>\.wasm</code> )?demos", idx_clean), (
         "Footer must advertise >= 116 live zero-import .wasm demos"
     )
 
-    # 33/33 ISA live-demo mapping coverage
-    assert len(isa_ids) == 33, f"Expected 33 ISA_CATALOG entries, got {len(isa_ids)}"
+    # 33+ ISA (33 CPU ISAs + PLC IL = 34) live-demo mapping coverage
+    assert len(isa_ids) >= 33, f"Expected >= 33 ISA_CATALOG entries, got {len(isa_ids)}"
     for isa_id in isa_ids:
         assert isa_id in isa_demo_map, f"ISA_DEMO_MAP missing CPU ISA: {isa_id}"
         assert isa_demo_map[isa_id] in modules, f"ISA_DEMO_MAP[{isa_id}] points to unknown demo {isa_demo_map[isa_id]}"
@@ -372,7 +377,8 @@ def test_pass76_headers_polish_invariants_notices_and_frontend_parity():
         pytest.skip("Standalone janus-aot checkout without docs/")
 
     index_txt = (DOCS_DIR / "index.html").read_text(encoding="utf-8")
-    app_txt = (DOCS_DIR / "app.js").read_text(encoding="utf-8")
+    from janus_aot.tests._frontend_js import read_all_frontend_js
+    app_txt = read_all_frontend_js(DOCS_DIR)
     for name, txt in (("index.html", index_txt), ("app.js", app_txt)):
         assert "\u2014" not in txt and "\u2013" not in txt, f"Forbidden em/en dash in {name}"
 
@@ -410,7 +416,7 @@ def test_pass76_headers_polish_invariants_notices_and_frontend_parity():
     if showcase_p.exists():
         sc_txt = showcase_p.read_text(encoding="utf-8")
         for asset in ("styles.css", "navigation.js"):
-            assert re.search(rf"{re.escape(asset)}\?v=(7[6-9]|[89]\d)", sc_txt), (
+            assert re.search(rf"{re.escape(asset)}\?v=(7[6-9]|[89]\d|\d\d\d+)", sc_txt), (
                 f"Missing Pass 76+ cache-busting (?v>=76) for {asset} in showcase.html"
             )
 

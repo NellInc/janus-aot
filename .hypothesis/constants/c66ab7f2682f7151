@@ -1,0 +1,4 @@
+# file: /Users/nellwatson/.gemini/antigravity/brain/3f945c6e-f011-46eb-8c04-9ad3309c47f3/scratch/p82_repos/janus-aot/win64_atapi.py
+# hypothesis_version: 6.148.7
+
+[b'JANUS-AOT-ATAPI-WRITE-X64-CROSS!', '-O2', '-Wno-unused-function', '-c', '-f', '-ffreestanding', '-fno-builtin', '-fno-stack-protector', '-mno-stack-arg-probe', '-o', '-target', '-x', '/brepro', '/driver', '/dynamicbase', '/entry:DriverEntry', '/machine:x64', '/nodefaultlib', '/nxcompat', '/subsystem:native', '/timestamp:0', 'ATAPI_EMBEDDED.H', 'atapi', 'c', 'clang', 'lld-link', 'nasm', 'nt10_hvci', 'ntoskrnl_atapi.def', 'ntoskrnl_atapi.lib', 'source', 'vxdwrap64_atapi.obj', 'win64']

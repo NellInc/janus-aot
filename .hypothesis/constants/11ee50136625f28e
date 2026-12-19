@@ -1,0 +1,4 @@
+# file: /Users/nellwatson/.gemini/antigravity/brain/3f945c6e-f011-46eb-8c04-9ad3309c47f3/scratch/p82_repos/janus-aot/win64_rtl8029.py
+# hypothesis_version: 6.148.7
+
+[b'JANUS-AOT-RTL8029-ARM64-OK!!!!!', b'JANUS-AOT-RTL8029-X64-CROSSING!', '-O2', 'RTL8029_EMBEDDED.H', 'rtl8029', 'source', 'x86_64']

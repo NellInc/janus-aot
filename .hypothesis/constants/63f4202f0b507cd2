@@ -1,0 +1,4 @@
+# file: /Users/nellwatson/.gemini/antigravity/brain/3f945c6e-f011-46eb-8c04-9ad3309c47f3/scratch/p82_repos/janus-aot/lift_alpha.py
+# hypothesis_version: 6.148.7
+
+[100, 102, 103, 105, 106, 109, 114, 119, 122, 127, 255, 1024, 16384, 17408, 65535, 2097151, 4194303, 1610548255, 4278190080, 4294967295, '    c->halted = -2;', '    c->pc = fn_va;', '    }', ',', ', ', '/* fnop */', '0ull', '<I', '_', 'a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'alpha_le', 'at', 'beq', 'bge', 'bgt', 'blbc', 'blbs', 'ble', 'blt', 'bne', 'br', 'bsr', 'excb', 'fnop', 'fp', 'gp', 'jmp', 'jsr', 'jsr_coroutine', 'mb', 'ra', 'ret', 's0', 's1', 's2', 's3', 's4', 's5', 'sp', 't0', 't1', 't10', 't11', 't12', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9', 'trapb', 'v0', 'wmb', 'zero', '}', '};']

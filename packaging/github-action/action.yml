@@ -13,7 +13,7 @@ inputs:
     required: false
     default: "out.wasm"
   mode:
-    description: "WASM runtime mode: auto, sandbox, posix, vfb, or vfb_audio."
+    description: "WASM runtime mode: auto, sandbox, posix, vfb, vfb_audio, sdl_vfb, glide, or dx_webgl2."
     required: false
     default: "auto"
   target:
@@ -49,9 +49,9 @@ inputs:
     required: false
     default: "true"
   version:
-    description: "JANUS-AOT version or git ref to install (defaults to v1.4.0)."
+    description: "JANUS-AOT version or git ref to install (defaults to v1.5.0)."
     required: false
-    default: "v1.4.0"
+    default: "v1.5.0"
 
 outputs:
   wasm-path:

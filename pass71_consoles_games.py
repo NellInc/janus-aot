@@ -1633,18 +1633,21 @@ __attribute__((export_name("janus_wasm_step_frame"))) uint32_t janus_wasm_step_f
         + fb_exports_c(len(res.discovered_vas))
     )
     td = Path(work_dir) if work_dir else Path(tempfile.mkdtemp(prefix="janus_p71_cdi_"))
-    sz, sha = _compile_wasm_sized(out_wasm, "p71_philips_cdi", full_c, 6291456, 12582912, td)
-    gz_sz = len(gzip.compress(Path(out_wasm).read_bytes(), compresslevel=9))
+    from .pass84_wave1_upstream import compile_wave1_with_upstream
+    sz, gz_sz, sha = compile_wave1_with_upstream(
+        "philips_cdi_mcd212", full_c, Path(out_wasm), td, "p71_philips_cdi",
+        initial_mem=6291456, max_mem=12582912,
+    )
     return {
         "key": "philips_cdi_mcd212",
         "file": Path(out_wasm).name,
         "sha256": sha,
         "size": sz,
         "gzip_size": gz_sz,
-        "provenance": "clean_room",
+        "provenance": "upstream_source",
         "blocks": len(res.discovered_vas),
         "insns": res.insn_count,
-        "title": "Philips CD-i 210 (Clean-Room M68k 68070 Dual-Plane DYUV + MIT cdiNet CLUT7)",
+        "title": "Philips CD-i 210 (M68k 68070 Dual-Plane DYUV + MIT cdiNet CLUT7 & Zlib EDC)",
         "desc": (
             f"Clean-room bare-metal Philips CD-i Motorola SCC68070/68000 booter ({res.insn_count:,} M68k "
             f"instructions, {len(res.discovered_vas):,} basic blocks, 0 unsupported via lift_m68k_driver, "

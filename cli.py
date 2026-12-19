@@ -332,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rw.add_argument("binary_path", help="Input guest binary path or built-in showcase name (e.g. unix_v7_pdp11_aout)")
     p_rw.add_argument("--out", required=True, help="Output .wasm path")
     p_rw.add_argument("--prefix", default=None, help="Optional C symbol prefix")
-    p_rw.add_argument("--mode", choices=("auto", "sandbox", "posix", "vfb", "vfb_audio"), default="auto", help="WASM runtime shim (auto, sandbox, posix+VFS, vfb 320x200, or vfb_audio)")
+    p_rw.add_argument("--mode", choices=("auto", "sandbox", "posix", "vfb", "vfb_audio", "sdl_vfb", "glide", "dx_webgl2"), default="auto", help="WASM runtime shim (auto, sandbox, posix+VFS, vfb, vfb_audio, sdl_vfb, glide, or dx_webgl2)")
     p_rw.add_argument("--target", choices=("zero-import", "wasi", "wasip2"), default="zero-import", help="WebAssembly target ABI (zero-import, wasi Preview 1, or wasip2 WIT)")
     p_rw.add_argument("--backend", choices=("auto", "clang", "direct-wasm"), default="auto", help="WASM emitter backend (auto, clang, or zero-toolchain direct-wasm)")
     p_rw.add_argument("--harden", action="store_true", help="Apply universal --harden containment")

@@ -1,0 +1,4 @@
+# file: /Users/nellwatson/.gemini/antigravity/brain/3f945c6e-f011-46eb-8c04-9ad3309c47f3/scratch/p82_repos/janus-aot/win64_vga.py
+# hypothesis_version: 6.148.7
+
+[b'JANUS-AOT-VGA-VRAM-ARM64-OK!!!!!', b'JANUS-AOT-VGA-VRAM-X64-CROSSING!', '-O2', 'VGA_EMBEDDED.H', 'source', 'vga', 'x86_64']

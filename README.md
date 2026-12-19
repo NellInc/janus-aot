@@ -1,15 +1,15 @@
-# JANUS-AOT (v1.4.0)
+# JANUS-AOT (v1.5.0)
 
 **Clean-room Apache-2.0 ahead-of-time (AOT) binary recompilation, universal `--harden` containment, and cross-ISA WebAssembly/native lifting across 33 CPU architectures (1973 to 2026+).**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Live Playground](https://img.shields.io/badge/Live%20Playground-janusrecomp.org-C94A1E.svg)](https://janusrecomp.org)
-[![Technical Paper](https://img.shields.io/badge/Paper-v1.4.0%20PDF-15803d.svg)](https://janusrecomp.org/paper.html)
+[![Technical Paper](https://img.shields.io/badge/Paper-v1.5.0%20PDF-15803d.svg)](https://janusrecomp.org/paper.html)
 
 `JANUS-AOT` deterministically lifts unmodified machine code across **33 CPU ISAs (+ IEC 61131-3 PLC IL)** and **56 fuzzed binary format families** into readable, auditable C11 or directly into zero-import WebAssembly 1.0, injects five fail-closed containment guards (`--harden`), and compiles to **144 output targets** (W^X-clean native executables, kernel modules, zero-import WebAssembly sandboxes, WASI Preview 1/2 modules, and bidirectional vintage machine code) with zero dependence on Apple Rosetta 2 (`JANUS_NO_ROSETTA=1`).
 
 - **Live interactive playground (139 zero-import WASM demos + in-browser Direct-WASM compiler):** [https://janusrecomp.org](https://janusrecomp.org)
-- **Interactive v1.4.0 benchmarks dashboard:** [https://janusrecomp.org/benchmarks.html](https://janusrecomp.org/benchmarks.html)
+- **Interactive v1.5.0 benchmarks dashboard:** [https://janusrecomp.org/benchmarks.html](https://janusrecomp.org/benchmarks.html)
 - **Technical paper & compiled PDF:** [https://janusrecomp.org/paper.html](https://janusrecomp.org/paper.html)
 - **Formal security & containment model:** [SECURITY_MODEL.md](SECURITY_MODEL.md)
 - **Playground, paper & Windows in-place engine repo:** [https://github.com/NellInc/Janus](https://github.com/NellInc/Janus)
@@ -28,12 +28,12 @@ janus-aot --help
 ### Multi-Arch Docker / GHCR (no local install)
 
 ```bash
-docker run --rm ghcr.io/nellinc/janus-aot:1.4.0 test-run unix_v7_pdp11_aout
+docker run --rm ghcr.io/nellinc/janus-aot:1.5.0 test-run unix_v7_pdp11_aout
 ```
 
 ### Standalone Binaries, Linux `.deb`/`.rpm`, Nix, AUR, or Python Wheel
 
-- **Zero-Python single-file executables (SLSA Level 2 attested):** Download `janus-aot-macos-arm64`, `janus-aot-linux-x86_64`, `janus-aot-windows-x86_64.exe`, `janus-aot_1.4.0_amd64.deb`, `janus-aot-1.4.0-1.x86_64.rpm`, and PEP 517 `.whl` from [GitHub Releases](https://github.com/NellInc/janus-aot/releases/tag/v1.4.0).
+- **Zero-Python single-file executables (SLSA Level 2 attested):** Download `janus-aot-macos-arm64`, `janus-aot-linux-x86_64`, `janus-aot-windows-x86_64.exe`, `janus-aot_1.5.0_amd64.deb`, `janus-aot-1.5.0-1.x86_64.rpm`, and PEP 517 `.whl` from [GitHub Releases](https://github.com/NellInc/janus-aot/releases/tag/v1.5.0).
 - **Nix flake:** `nix run github:NellInc/janus-aot -- --help`
 - **From source (Python 3.11+):**
 
@@ -87,24 +87,24 @@ JANUS_NO_ROSETTA=1 janus-aot ui --host 127.0.0.1 --port 8765 --open
 
 ---
 
-## What Ships in `v1.4.0`
+## What Ships in `v1.5.0`
 
 | Area | Capabilities |
 | :--- | :--- |
 | **33 CPU ISAs + PLC IL** | `x86_64`, `x86_32`, `x86_16`, `arm64`, `arm32` (Thumb-2), `riscv64`, `ppc_be`, `ppc_le`, `mips_be`, `mips_le`, `sparc`, `sparc64`, `s390x`, `alpha_le`, `ia64`, `parisc`, `sh4`, `m68k`, `m6809`, `vax`, `pdp11`, `z80`, `sm83`, `mos6502`, `mcs51`, `tms320`, `mil1750a`, `xtensa`, `avr`, `pic18`, `tricore`, `msp430`, `pi32v2` (Zhuhai JieLi), and `plc_iec61131`. |
 | **56 Format Families** | Windows PE32/PE32+, Win9x LE, OS/2 LX, Win16 NE, DOS `.SYS`, Mach-O Universal/Thin, ELF32/ELF64, PDP-11/VAX/SunOS/Plan 9/i386 `a.out`, ECOFF, AIX XCOFF, Classic Mac `DRVR`/`PEF`, Amiga Hunk, Atari ST `.PRG`, Game Boy `.gb`, JieLi `.fwsc`, OpenBMC FIT, Broadcom `.hcd`, Intel HEX, Motorola S-Record, and headerless EPROM raw-flash auto-discovery. |
 | **Zero-Toolchain Direct-WASM** | `wasm_direct_emit.py` (`--backend direct-wasm`) compiles lifted hardened C directly into Wasm 1.0 binaries with zero external compiler (CLI and Pyodide browser). 1975 PDP-11 compiles and verifies live in **426.9 ms** (`8,012 B` / `1,879 B` gzip, `0` imports). |
-| **Pass (e)/(f)/(g) + SIMD128** | Multi-ISA dead-flag elimination (6 ISAs), block-local regcache (8 ISAs), single-block tail-call self-loop lowering + loop-header register hoisting, fused `--harden` gates, and optional `--wasm-simd128` (`14.19 ms -> 7.83 ms`, **1.81x speedup** on lifted 40K-iter x64 CRC-32 + ChaCha20 ELF64 under full `--harden`). |
+| **Pass (e)/(f)/(g) + SIMD128** | Multi-ISA dead-flag elimination (6 ISAs), block-local regcache (8 ISAs), single-block tail-call self-loop lowering + loop-header register hoisting, fused `--harden` gates, and optional `--wasm-simd128` (**3.02x to 14.65x speedup** across `x86_64` (`10.48x`), `arm64` (`3.02x`), `mips_be` (`14.65x`), and `ppc_be` (`3.93x`) on a 600K-round ARX loop under full `--harden`). |
 | **Full POSIX/TLS & WASI** | 16-file in-memory VFS, `arch_prctl` FS/GS TLS, `stat`/`statx`/`getdents64`/`mkdir`/`unlink`/`rename`/`dup`/`fcntl`/`readlink`/`getrandom`/`nanosleep`/`gettimeofday`/`futex`, WASI Preview 1 host preopen FS, WASI Preview 2 `.wit`, and x86-64 SSSE3 `psadbw`/`pmaddubsw` (unmodified upstream `zlib/adler32.c` verified bit-exact). |
 | **Universal `--harden`** | Five deterministic fail-closed traps across 10 fault classes (`-11` canary/shadow-stack, `-12` bounds/overflow, `-13` forward-edge CFI, `-14` MMIO/DMA aperture, `-15` loop fuel/recursion). Binaryen `-tnh` trap elision is strictly banned. Verified across all 33 ISAs under Clang ASan+UBSan and adversarial red-team tests. |
-| **6-ISA Lockstep Oracle & Fuzzing** | Randomized ALU/flag/boundary differential oracle across `x86_64`, `arm64`, `riscv64`, `pdp11`, `6502`, and `pi32v2` (100% bit-exact + 1-bit defect mutation proof), plus Hypothesis property fuzzing across all 56 parsers. |
+| **14-ISA Lockstep Oracle & Fuzzing** | Randomized ALU/flag/boundary differential oracle across 14 Tier-1 ISAs (`11,700` instructions, `0` mismatches + 1-bit defect mutation proof), plus Hypothesis property fuzzing across all 56 parsers. |
 
 ---
 
 ## Use in GitHub Actions
 
 ```yaml
-- uses: NellInc/janus-aot/packaging/github-action@v1.4.0
+- uses: NellInc/janus-aot-action@v1.5.0
   with:
     input: path/to/guest.elf
     output: dist/guest.wasm

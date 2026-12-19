@@ -1,7 +1,7 @@
 # Clean-room Apache-2.0 reproducible container image for JANUS-AOT
 FROM alpine:3.21
 
-ARG JANUS_VERSION=1.4.0
+ARG JANUS_VERSION=1.5.0
 
 LABEL org.opencontainers.image.source="https://github.com/NellInc/janus-aot" \
       org.opencontainers.image.url="https://janusrecomp.org" \

@@ -1,4 +1,4 @@
-# JANUS-AOT v1.4.0: Linux .deb and .rpm nfpm Packaging Manifest (Zero-Python Standalone Binary)
+# JANUS-AOT v1.5.0: Linux .deb and .rpm nfpm Packaging Manifest (Zero-Python Standalone Binary)
 name: "janus-aot"
 arch: "${NFPM_ARCH}"
 platform: "linux"

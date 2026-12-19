@@ -2815,6 +2815,7 @@ struct janus_sh4_cpu {
     janus_bus_t *bus;
     janus_sh4_import_fn on_import;
     uint64_t block_count;
+    int halted;
     uint32_t fault;
 };
 

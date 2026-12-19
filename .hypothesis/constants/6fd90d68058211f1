@@ -1,0 +1,4 @@
+# file: /Users/nellwatson/.gemini/antigravity/brain/3f945c6e-f011-46eb-8c04-9ad3309c47f3/scratch/p82_repos/janus-aot/lift_sparc.py
+# hypothesis_version: 6.148.7
+
+[1023, 2047, 8191, 16383, 524287, 4194303, 1073741823, 4278190080, 4294967288, 4294967295, 18446462598732840960, 18446744073709551608, 18446744073709551615, '            return;', '        default:', '        return;', '    "",', '    0x00,', '    c->g[0] = 0ull;', '    c->halted = 0;', '    {', '    }', '#endif', '(uint64_t)(uint32_t)', '* /', '*/', ',', ', ', '/* flush */', '/* membar/stbar */', '/* nop */', '/* prefetch */', '0ull', '0x0ull', '>I', '_', 'bicc', 'bpcc', 'bpr', 'c->icc', 'c->xcc', 'call', 'jmpl', 'normal', 'return', 'sparc', 'sparc64', 'sparc_drv', 'ticc', 'unsupported', '}', '};']
