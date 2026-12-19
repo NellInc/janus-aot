@@ -1,10 +1,10 @@
-# Clean-room Apache-2.0 reproducible container image for JANUS-AOT (v1.1.0)
+# Clean-room Apache-2.0 reproducible container image for JANUS-AOT (v1.2.0)
 FROM alpine:3.21
 
 LABEL org.opencontainers.image.source="https://github.com/NellInc/janus-aot" \
       org.opencontainers.image.url="https://janusrecomp.org" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.version="1.1.0" \
+      org.opencontainers.image.version="1.2.0" \
       org.opencontainers.image.title="JANUS-AOT" \
       org.opencontainers.image.description="Clean-room Apache-2.0 universal AOT kernel driver, firmware, and userland binary recompiler across 33 CPU ISAs, 56 formats, and 144 targets."
 

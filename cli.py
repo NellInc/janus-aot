@@ -332,9 +332,11 @@ def main(argv: list[str] | None = None) -> int:
     p_rw.add_argument("binary_path", help="Input guest binary path or built-in showcase name (e.g. unix_v7_pdp11_aout)")
     p_rw.add_argument("--out", required=True, help="Output .wasm path")
     p_rw.add_argument("--prefix", default=None, help="Optional C symbol prefix")
+    p_rw.add_argument("--mode", choices=("auto", "sandbox", "posix", "vfb"), default="auto", help="Zero-import WASM runtime shim (auto, sandbox, posix, or vfb 320x200)")
     p_rw.add_argument("--harden", action="store_true", help="Apply universal --harden containment")
     p_rw.add_argument("--non-strict", action="store_true", help="Allow partial lifting on unsupported opcodes")
     p_rw.add_argument("--wasm-size-opt", dest="wasm_size_opt", action="store_true", help="Apply -Oz size convergence")
+    p_rw.add_argument("--no-opt-hot-loops", dest="no_opt_hot_loops", action="store_true", help="Disable indirect-branch devirtualization and hot-loop gate fusion")
     p_rw.add_argument("--verify", action="store_true", help="Instantiate and execute emitted .wasm in zero-import Node.js sandbox")
 
     args = ap.parse_args(argv)
@@ -568,6 +570,8 @@ def main(argv: list[str] | None = None) -> int:
             size_opt=bool(args.wasm_size_opt),
             verify_node=bool(args.verify),
             prefix=args.prefix,
+            mode=str(args.mode),
+            opt_hot_loops=(not bool(args.no_opt_hot_loops)),
         )
         print(json.dumps(rep, indent=2))
         return 0 if rep.get("passed") else 1

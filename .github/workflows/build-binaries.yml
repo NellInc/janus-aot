@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing GitHub Release tag to attach binaries to (e.g. v1.0.0)"
+        description: "Existing GitHub Release tag to attach binaries to (e.g. v1.2.0)"
         required: true
-        default: "v1.0.0"
+        default: "v1.2.0"
 
 permissions:
   contents: read
@@ -35,10 +35,10 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       JANUS_NO_ROSETTA: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Require the checked-out release tag and package version to agree
@@ -124,7 +124,7 @@ jobs:
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe | Select-Object -Last 1 -ExpandProperty FullName
           & $signtool sign /f $pfxPath /p $env:WIN_SIGN_PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "dist\${{ matrix.asset }}.exe"
           & $signtool verify /pa "dist\${{ matrix.asset }}.exe"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: bin-${{ matrix.asset }}
           path: dist/${{ matrix.asset }}${{ matrix.ext }}
@@ -137,7 +137,7 @@ jobs:
     needs: build-binary
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: all-bins
           merge-multiple: true

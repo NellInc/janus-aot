@@ -197,7 +197,7 @@ def main(argv: List[str] | None = None) -> int:
     ap.add_argument("--manifest", default=None, help="Path to catalog_manifest.json")
     ap.add_argument("--wheel", action="append", default=[], help="Optional .whl path(s) to scan")
     ap.add_argument("--emit-sbom-dir", default=None, help="Optional directory to write SPDX + CycloneDX JSON SBOMs")
-    ap.add_argument("--version", default="1.1.0", help="Package version for SBOM metadata")
+    ap.add_argument("--version", default="1.2.0", help="Package version for SBOM metadata")
     args = ap.parse_args(argv)
 
     rep = audit_tree(
