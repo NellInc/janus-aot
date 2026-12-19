@@ -14,7 +14,7 @@ source=(
   "LICENSE-${pkgver}::https://raw.githubusercontent.com/NellInc/janus-aot/v${pkgver}/LICENSE"
   "THIRD_PARTY_NOTICES-${pkgver}.md::https://raw.githubusercontent.com/NellInc/janus-aot/v${pkgver}/THIRD_PARTY_NOTICES.md"
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP')
+sha256sums=('51e09a83991f49be4ad8471b7a40bacd6d1fca1bb2338d9801669a872f15ea54' '70cda183d9087171a3c04d1e5ec34441c7694f2aac2c5ed24e12e4f22093f171' '160631a12049991da116b90a855a6304c977ab55a58cb38bf9cea1729bba2da3')
 
 package() {
   install -Dm755 "${srcdir}/janus-aot-linux-x86_64-${pkgver}" "${pkgdir}/usr/bin/janus-aot"

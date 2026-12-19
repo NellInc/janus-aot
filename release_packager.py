@@ -62,7 +62,7 @@ def build_release_bundle(
                 raise ValueError(f"Linked build input: {p.name}")
             if p.is_file() and _source_file(p):
                 _stage_file(p, stage / p.name)
-            elif p.is_dir() and (p.name in ("ci", "shims") or p.name.startswith("fixtures_")):
+            elif p.is_dir() and (p.name in ("ci", "shims", "verification", "fuzz") or p.name.startswith("fixtures_")):
                 _stage_data(p, stage / p.name)
 
         bproc = subprocess.run(
@@ -188,7 +188,7 @@ def verify_pass39_release_packaging() -> Dict[str, Any]:
 def _source_file(p: pathlib.Path) -> bool:
     return (p.name in {"LICENSE", "Dockerfile", "pyproject.toml", "CITATION.cff",
                        ".zenodo.json", "MANIFEST.in", ".dockerignore"}
-            or p.suffix in {".py", ".md"} and not p.name.startswith("."))
+            or p.suffix in {".py", ".md", ".h"} and not p.name.startswith("."))
 
 
 def _stage_file(src: pathlib.Path, dest: pathlib.Path) -> None:
@@ -289,7 +289,7 @@ def _export_files(pkg_dir: pathlib.Path, dest: pathlib.Path) -> Dict[str, Any]:
             continue
         if p.is_symlink():
             raise ValueError(f"Refusing linked export input: {p.name}")
-        if p.is_dir() and p.name.startswith("fixtures_"):
+        if p.is_dir() and (p.name in ("shims", "verification", "fuzz") or p.name.startswith("fixtures_")):
             exported_files.extend(f"{p.name}/{k}" for k in _stage_data(p, dest / p.name))
         elif p.name == ".github" and (p / "workflows").is_dir():
             if (p / "workflows").is_symlink():

@@ -1,21 +1,34 @@
-# JANUS-AOT Sprint 90: Staged Homebrew Tap Formula (Pre-Launch Dry-Run; Do Not Publish Until Sprint 100 Go)
 class JanusAot < Formula
-  include Language::Python::Virtualenv
-
-  desc "Clean-room Apache-2.0 universal AOT binary recompiler across 33 CPU ISAs"
+  desc "Clean-room universal AOT kernel driver, firmware, and userland binary recompiler"
   homepage "https://janusrecomp.org"
-  url "https://github.com/NellInc/janus-aot/archive/refs/tags/v1.0.0-rc1.tar.gz"
-  sha256 "REPLACE_WITH_RELEASE_TARBALL_SHA256"
+  version "1.6.0"
   license "Apache-2.0"
 
-  depends_on "python@3.12"
+  on_macos do
+    on_arm do
+      url "https://github.com/NellInc/janus-aot/releases/download/v1.6.0/janus-aot-macos-arm64", using: :nounzip
+      sha256 "24a4c18d8caa05a450600cf9b964993713080c02032be7e6c865628bb7a48100"
+    end
+  end
+
+  on_linux do
+    on_intel do
+      url "https://github.com/NellInc/janus-aot/releases/download/v1.6.0/janus-aot-linux-x86_64", using: :nounzip
+      sha256 "51e09a83991f49be4ad8471b7a40bacd6d1fca1bb2338d9801669a872f15ea54"
+    end
+  end
 
   def install
-    virtualenv_install_with_resources
+    if OS.mac?
+      bin.install "janus-aot-macos-arm64" => "janus-aot"
+    else
+      bin.install "janus-aot-linux-x86_64" => "janus-aot"
+    end
   end
 
   test do
-    output = shell_output("#{bin}/janus-aot catalog")
-    assert_match "pi32v2", output
+    assert_match "JANUS-AOT", shell_output("#{bin}/janus-aot --help")
+    out = shell_output("#{bin}/janus-aot catalog")
+    assert_match "\"targets\"", out
   end
 end

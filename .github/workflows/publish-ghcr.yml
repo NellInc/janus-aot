@@ -49,7 +49,9 @@ jobs:
           set -euo pipefail
           VER="${REQUESTED#v}"
           [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$GITHUB_REF" = "refs/tags/v$VER"
+          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]; then
+            test "$GITHUB_REF" = "refs/tags/v$VER"
+          fi
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python - "$VER" <<'PY'
           import ast, pathlib, sys, tomllib

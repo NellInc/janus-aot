@@ -8,6 +8,10 @@
 !pyproject.toml
 !shims
 !shims/**
+!verification
+!verification/**
+!fuzz
+!fuzz/**
 !fixtures_*
 !fixtures_*/**
 **/.git
