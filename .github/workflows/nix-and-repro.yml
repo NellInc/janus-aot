@@ -21,7 +21,7 @@ jobs:
       TZ: "UTC"
       LC_ALL: "C.UTF-8"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
@@ -44,7 +44,7 @@ jobs:
   nix-flake:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@v23
