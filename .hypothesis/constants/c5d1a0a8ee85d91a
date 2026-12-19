@@ -1,4 +1,0 @@
-# file: /Users/nellwatson/.gemini/antigravity/brain/3f945c6e-f011-46eb-8c04-9ad3309c47f3/scratch/p82_repos/janus-aot/win64_amsint.py
-# hypothesis_version: 6.148.7
-
-[b'JANUS-AOT-AMSINT-WRITE-ARM64-OK!', b'JANUS-AOT-AMSINT-WRITE-X64-XING!', '-O2', 'AMSINT_EMBEDDED.H', 'amsint', 'source', 'x86_64']

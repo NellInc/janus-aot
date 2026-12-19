@@ -1,4 +1,0 @@
-# file: /Users/nellwatson/.gemini/antigravity/brain/3f945c6e-f011-46eb-8c04-9ad3309c47f3/scratch/p82_repos/janus-aot/win64_rtl8139.py
-# hypothesis_version: 6.148.7
-
-[b'JANUS-AOT-RTL8139-ARM64-CROSSING!', b'JANUS-AOT-RTL8139-X64-CROSSING!', '-O2', 'RTL8139_EMBEDDED.H', 'rtl8139', 'source', 'x86_64']

@@ -6,3 +6,5 @@ dist/
 dist-release/
 *.egg-info/
 .DS_Store
+
+.hypothesis/

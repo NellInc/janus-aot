@@ -1,4 +1,0 @@
-# file: /Users/nellwatson/.gemini/antigravity/brain/3f945c6e-f011-46eb-8c04-9ad3309c47f3/scratch/p82_repos/janus-aot/win64_vioscsi.py
-# hypothesis_version: 6.148.7
-
-[b'JANUS-AOT-VIOSCSI-WRITE-ARM64-OK', b'JANUS-AOT-VIOSCSI-WRITE-X64-OK!!', '-O2', 'source', 'vioscsi', 'x86_64']

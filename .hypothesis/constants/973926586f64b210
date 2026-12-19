@@ -1,4 +1,0 @@
-# file: /Users/nellwatson/.gemini/antigravity/brain/3f945c6e-f011-46eb-8c04-9ad3309c47f3/scratch/p82_repos/janus-aot/win64_arm_cross.py
-# hypothesis_version: 6.148.7
-
-[b'JANUS-AOT-NE2000-ARM64-X64-OK!', b'JANUS-AOT-RTL8029-ARM32-A64-OK', '-O2', '-c', '-ffreestanding', '-fno-builtin', '-fno-stack-protector', '-mcpu=cortex-a15', '-mno-stack-arg-probe', '-o', '-target', '-x', '/brepro', '/driver', '/dynamicbase', '/entry:DriverEntry', '/nodefaultlib', '/nxcompat', '/subsystem:native', '/timestamp:0', 'arm', 'arm32', 'arm64', 'c', 'clang', 'hal.def', 'hal.lib', 'lld-link', 'ne2000_arm64', 'ne2000_arm64_guest', 'ntoskrnl.def', 'ntoskrnl.lib', 'rtl8029_arm32', 'rtl8029_arm32_guest', 'x86_64']
