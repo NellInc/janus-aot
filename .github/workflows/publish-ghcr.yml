@@ -126,7 +126,16 @@ jobs:
             fi
           done
           for ref in "${pending[@]}"; do
-            docker push "$ref"
+            pushed=0
+            for attempt in 1 2 3; do
+              if docker push "$ref"; then
+                pushed=1
+                break
+              fi
+              echo "docker push $ref failed (attempt $attempt/3); retrying in 10s..." >&2
+              sleep 10
+            done
+            test "$pushed" -eq 1
             status=$(docker buildx imagetools inspect "$ref")
             test "$(remote_digest "$status")" = "$DIGEST"
           done

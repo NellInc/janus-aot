@@ -160,8 +160,19 @@ jobs:
           export JANUS_VERSION="$VER"
           export NFPM_ARCH="amd64"
           export JANUS_BIN_PATH="all-bins/janus-aot-linux-x86_64"
-          "$NFPM" package -p deb -f packaging/linux/nfpm.yaml -t "all-bins/janus-aot_${VER}_amd64.deb"
-          "$NFPM" package -p rpm -f packaging/linux/nfpm.yaml -t "all-bins/janus-aot-${VER}-1.x86_64.rpm"
+          python3 - "$VER" "$NFPM_ARCH" "$JANUS_BIN_PATH" "$RUNNER_TEMP/nfpm.yaml" <<'PY'
+          import pathlib, sys
+          ver, arch, bin_path, out_path = sys.argv[1:5]
+          src = pathlib.Path("packaging/linux/nfpm.yaml").read_text(encoding="utf-8")
+          rendered = (
+              src.replace("${JANUS_VERSION}", ver)
+              .replace("${NFPM_ARCH}", arch)
+              .replace("${JANUS_BIN_PATH}", bin_path)
+          )
+          pathlib.Path(out_path).write_text(rendered, encoding="utf-8")
+          PY
+          "$NFPM" package -p deb -f "$RUNNER_TEMP/nfpm.yaml" -t "all-bins/janus-aot_${VER}_amd64.deb"
+          "$NFPM" package -p rpm -f "$RUNNER_TEMP/nfpm.yaml" -t "all-bins/janus-aot-${VER}-1.x86_64.rpm"
 
           # Live install and verify the built .deb package
           dpkg-deb --info "all-bins/janus-aot_${VER}_amd64.deb"
