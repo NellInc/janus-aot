@@ -33,7 +33,7 @@ def test_legal_clearance_sbom_security_md_and_mutations(tmp_path: Path) -> None:
 
     # 2. Emit SPDX 2.3 + CycloneDX 1.6 JSON SBOMs and validate schema keys
     sbom_dir = tmp_path / "sbom"
-    audit.emit_minimal_sboms(sbom_dir, version="1.0.0")
+    audit.emit_minimal_sboms(sbom_dir, version="1.1.0")
     spdx = json.loads((sbom_dir / "janus-aot.spdx.json").read_text(encoding="utf-8"))
     cdx = json.loads((sbom_dir / "janus-aot.cdx.json").read_text(encoding="utf-8"))
     assert spdx["spdxVersion"] == "SPDX-2.3" and spdx["packages"][0]["licenseDeclared"] == "Apache-2.0"

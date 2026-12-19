@@ -14,6 +14,8 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write
+  attestations: write
 
 concurrency: ghcr-${{ github.ref }}
 
@@ -128,3 +130,9 @@ jobs:
             status=$(docker buildx imagetools inspect "$ref")
             test "$(remote_digest "$status")" = "$DIGEST"
           done
+      - name: Generate SLSA Level 2 container provenance attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/nellinc/janus-aot
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true

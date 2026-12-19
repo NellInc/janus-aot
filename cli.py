@@ -328,11 +328,14 @@ def main(argv: list[str] | None = None) -> int:
     p_wd.add_argument("--work-dir", dest="work_dir", default=None, help="Optional persistent build scratch directory")
     p_wd.add_argument("--shards", type=int, default=8, help="Parallel wasm32 C translation unit shard count")
 
-    p_rw = sub.add_parser("recomp-wasm", help="Lift any of 33 CPU ISAs and compile zero-import WebAssembly (.wasm)")
-    p_rw.add_argument("binary_path", help="Input guest binary path")
+    p_rw = sub.add_parser("recomp-wasm", help="Lift any of 33 CPU ISAs (file or built-in) and compile verified zero-import WebAssembly (.wasm)")
+    p_rw.add_argument("binary_path", help="Input guest binary path or built-in showcase name (e.g. unix_v7_pdp11_aout)")
     p_rw.add_argument("--out", required=True, help="Output .wasm path")
+    p_rw.add_argument("--prefix", default=None, help="Optional C symbol prefix")
     p_rw.add_argument("--harden", action="store_true", help="Apply universal --harden containment")
+    p_rw.add_argument("--non-strict", action="store_true", help="Allow partial lifting on unsupported opcodes")
     p_rw.add_argument("--wasm-size-opt", dest="wasm_size_opt", action="store_true", help="Apply -Oz size convergence")
+    p_rw.add_argument("--verify", action="store_true", help="Instantiate and execute emitted .wasm in zero-import Node.js sandbox")
 
     args = ap.parse_args(argv)
 
@@ -556,28 +559,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "recomp-wasm":
-        from .pass71_audio_pc import _WASM_PRELUDE_C
-        from .recomp_wasm import compile_lifted_c_to_wasm
-        from .universal_hardening_and_raw_flash import harden_lifted_c
-        drv = load_driver(args.binary_path)
-        lifted = lift_any_driver(drv, strict=True)
-        c_code = harden_lifted_c(lifted).lift.c_source if args.harden else lifted.c_source
-        receipt = compile_lifted_c_to_wasm(
-            _WASM_PRELUDE_C + "\n" + c_code,
-            Path(args.out),
+        from .recomp_wasm import recomp_binary_to_wasm
+        rep = recomp_binary_to_wasm(
+            args.binary_path,
+            args.out,
+            harden=bool(args.harden),
+            strict=(not bool(args.non_strict)),
             size_opt=bool(args.wasm_size_opt),
-            use_lto=False,
+            verify_node=bool(args.verify),
+            prefix=args.prefix,
         )
-        print(json.dumps({
-            "arch": drv.arch,
-            "format": drv.fmt,
-            "wasm_bytes": receipt.raw_bytes,
-            "pre_opt_bytes": receipt.pre_opt_bytes,
-            "gzip_bytes": receipt.gzip_bytes,
-            "sha256": receipt.sha256,
-            "used_wasm_opt": receipt.used_wasm_opt,
-        }, indent=2))
-        return 0
+        print(json.dumps(rep, indent=2))
+        return 0 if rep.get("passed") else 1
 
     if args.cmd == "recomp-userland":
         bp = Path(args.binary_path)
