@@ -38,6 +38,63 @@ def emit_simd_runtime_c() -> str:
 #define JANUS_VEC_LOOP
 #endif
 
+#if defined(__wasm_simd128__)
+#include <wasm_simd128.h>
+#define JANUS_HAS_WASM_SIMD128 1
+#else
+#define JANUS_HAS_WASM_SIMD128 0
+#endif
+
+static inline void janus_simd128_add_i32x4(uint32_t out[4], const uint32_t a[4], const uint32_t b[4]) {
+#if JANUS_HAS_WASM_SIMD128
+    v128_t va = wasm_v128_load(a);
+    v128_t vb = wasm_v128_load(b);
+    wasm_v128_store(out, wasm_i32x4_add(va, vb));
+#else
+    for (int i = 0; i < 4; ++i) out[i] = a[i] + b[i];
+#endif
+}
+
+static inline void janus_simd128_sub_i32x4(uint32_t out[4], const uint32_t a[4], const uint32_t b[4]) {
+#if JANUS_HAS_WASM_SIMD128
+    v128_t va = wasm_v128_load(a);
+    v128_t vb = wasm_v128_load(b);
+    wasm_v128_store(out, wasm_i32x4_sub(va, vb));
+#else
+    for (int i = 0; i < 4; ++i) out[i] = a[i] - b[i];
+#endif
+}
+
+static inline void janus_simd128_xor_v128(uint32_t out[4], const uint32_t a[4], const uint32_t b[4]) {
+#if JANUS_HAS_WASM_SIMD128
+    v128_t va = wasm_v128_load(a);
+    v128_t vb = wasm_v128_load(b);
+    wasm_v128_store(out, wasm_v128_xor(va, vb));
+#else
+    for (int i = 0; i < 4; ++i) out[i] = a[i] ^ b[i];
+#endif
+}
+
+static inline void janus_simd128_add_f32x4(float out[4], const float a[4], const float b[4]) {
+#if JANUS_HAS_WASM_SIMD128
+    v128_t va = wasm_v128_load(a);
+    v128_t vb = wasm_v128_load(b);
+    wasm_v128_store(out, wasm_f32x4_add(va, vb));
+#else
+    for (int i = 0; i < 4; ++i) out[i] = a[i] + b[i];
+#endif
+}
+
+static inline void janus_simd128_mul_f32x4(float out[4], const float a[4], const float b[4]) {
+#if JANUS_HAS_WASM_SIMD128
+    v128_t va = wasm_v128_load(a);
+    v128_t vb = wasm_v128_load(b);
+    wasm_v128_store(out, wasm_f32x4_mul(va, vb));
+#else
+    for (int i = 0; i < 4; ++i) out[i] = a[i] * b[i];
+#endif
+}
+
 static inline uint32_t janus_f32_to_u32(float f) {
     uint32_t u = 0u;
     __builtin_memcpy(&u, &f, 4u);

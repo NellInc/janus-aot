@@ -1,0 +1,37 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="JANUS-AOT"
+      Manufacturer="Eleanor 'Nell' Watson (NellInc)"
+      Version="$(var.JanusVersion)"
+      UpgradeCode="7B2E6F24-9C9E-4B94-A123-4C5E7F01A9B2"
+      Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of JANUS-AOT is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="JANUS-AOT">
+        <Component Id="JanusCliBinary" Guid="A4E5D2F1-6C11-4E42-9A77-28C8C4E31F09">
+          <File Id="JanusExe" Source="$(var.JanusExePath)" Name="janus-aot.exe" KeyPath="yes" />
+          <Environment
+              Id="PATH"
+              Name="PATH"
+              Value="[INSTALLFOLDER]"
+              Permanent="no"
+              Part="last"
+              Action="set"
+              System="yes" />
+        </Component>
+        <Component Id="JanusDocs" Guid="C81F20B4-7D8E-4A31-B08F-512C339E7C44">
+          <File Id="LicenseFile" Source="..\..\LICENSE" Name="LICENSE.txt" KeyPath="yes" />
+          <File Id="NoticesFile" Source="..\..\THIRD_PARTY_NOTICES.md" Name="THIRD_PARTY_NOTICES.md" />
+          <File Id="SecurityModelFile" Source="..\..\SECURITY_MODEL.md" Name="SECURITY_MODEL.md" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="JANUS-AOT CLI" Level="1">
+      <ComponentRef Id="JanusCliBinary" />
+      <ComponentRef Id="JanusDocs" />
+    </Feature>
+  </Package>
+</Wix>

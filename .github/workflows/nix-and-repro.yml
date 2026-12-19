@@ -1,0 +1,57 @@
+name: Reproducible Builds & Nix Flake Check
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  schedule:
+    - cron: "33 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reproducible-wheel:
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      SOURCE_DATE_EPOCH: "1735689600"
+      TZ: "UTC"
+      LC_ALL: "C.UTF-8"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build PEP 517 wheel twice in isolated directories and verify identical SHA-256
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip "setuptools>=77.0" build wheel
+          mkdir -p "$RUNNER_TEMP/repro_a" "$RUNNER_TEMP/repro_b"
+          python -m build --wheel --no-isolation --outdir "$RUNNER_TEMP/repro_a" .
+          sleep 2
+          python -m build --wheel --no-isolation --outdir "$RUNNER_TEMP/repro_b" .
+          SHA_A="$(sha256sum "$RUNNER_TEMP/repro_a"/*.whl | awk '{print $1}')"
+          SHA_B="$(sha256sum "$RUNNER_TEMP/repro_b"/*.whl | awk '{print $1}')"
+          echo "Build A SHA-256: $SHA_A"
+          echo "Build B SHA-256: $SHA_B"
+          test "$SHA_A" = "$SHA_B"
+
+  nix-flake:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - name: Verify flake.nix evaluates and builds janus-aot cleanly
+        run: |
+          set -euo pipefail
+          nix flake show --no-write-lock-file
+          nix build .#janus-aot --no-write-lock-file
+          ./result/bin/janus-aot --help | grep -q "JANUS-AOT"
+          ./result/bin/janus-aot catalog | python3 -c 'import json, sys; d=json.load(sys.stdin); sys.exit(len(d["targets"]) < 144 or len(d["builtins"]) < 94)'

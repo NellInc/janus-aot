@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing GitHub Release tag to attach binaries to (e.g. v1.3.0)"
+        description: "Existing GitHub Release tag to attach binaries to (e.g. v1.4.0)"
         required: true
-        default: "v1.3.0"
+        default: "v1.4.0"
 
 permissions:
   contents: read
@@ -124,10 +124,24 @@ jobs:
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe | Select-Object -Last 1 -ExpandProperty FullName
           & $signtool sign /f $pfxPath /p $env:WIN_SIGN_PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "dist\${{ matrix.asset }}.exe"
           & $signtool verify /pa "dist\${{ matrix.asset }}.exe"
+      - name: Build Windows .msi installer via WiX v5 (Windows x86-64)
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        env:
+          REQUESTED: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:REQUESTED.TrimStart('v')
+          dotnet tool install --global wix --version 5.0.2
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          wix build packaging\windows\Package.wxs -arch x64 -d "JanusVersion=$ver" -d "JanusExePath=dist\janus-aot-windows-x86_64.exe" -o "dist\janus-aot-$ver-x64.msi"
+          if (-not (Test-Path "dist\janus-aot-$ver-x64.msi")) { throw "Expected .msi not produced" }
       - uses: actions/upload-artifact@v6
         with:
           name: bin-${{ matrix.asset }}
-          path: dist/${{ matrix.asset }}${{ matrix.ext }}
+          path: |
+            dist/${{ matrix.asset }}${{ matrix.ext }}
+            dist/*.msi
 
   publish-assets:
     permissions:
@@ -249,19 +263,21 @@ jobs:
           TAG="${{ inputs.tag || github.ref_name }}"
           VER="${TAG#v}"
           cd all-bins
-          sha256sum \
-            janus-aot-macos-arm64 \
-            janus-aot-linux-x86_64 \
-            janus-aot-windows-x86_64.exe \
-            "janus-aot_${VER}_amd64.deb" \
-            "janus-aot-${VER}-1.x86_64.rpm" > SHA256SUMS-binaries.txt
+          MSI_FILE="janus-aot-${VER}-x64.msi"
+          ASSETS=(
+            janus-aot-macos-arm64
+            janus-aot-linux-x86_64
+            janus-aot-windows-x86_64.exe
+            "janus-aot_${VER}_amd64.deb"
+            "janus-aot-${VER}-1.x86_64.rpm"
+          )
+          if [ -f "$MSI_FILE" ]; then
+            ASSETS+=("$MSI_FILE")
+          fi
+          sha256sum "${ASSETS[@]}" > SHA256SUMS-binaries.txt
           cat SHA256SUMS-binaries.txt
           gh release upload "$TAG" \
-            janus-aot-macos-arm64 \
-            janus-aot-linux-x86_64 \
-            janus-aot-windows-x86_64.exe \
-            "janus-aot_${VER}_amd64.deb" \
-            "janus-aot-${VER}-1.x86_64.rpm" \
+            "${ASSETS[@]}" \
             janus-aot.rb \
             PKGBUILD \
             SHA256SUMS-binaries.txt \
@@ -274,6 +290,7 @@ jobs:
             all-bins/janus-aot-macos-arm64
             all-bins/janus-aot-linux-x86_64
             all-bins/janus-aot-windows-x86_64.exe
+            all-bins/janus-aot-*.msi
             all-bins/janus-aot_*.deb
             all-bins/janus-aot-*.rpm
             all-bins/SHA256SUMS-binaries.txt

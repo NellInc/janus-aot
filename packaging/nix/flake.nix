@@ -13,7 +13,7 @@
         py = pkgs.python312;
         janus-aot = py.pkgs.buildPythonApplication {
           pname = "janus-aot";
-          version = "1.3.0";
+          version = "1.4.0";
           pyproject = true;
           src = self;
 

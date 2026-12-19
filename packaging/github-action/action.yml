@@ -1,0 +1,120 @@
+name: "JANUS-AOT Recompile & Verify WASM"
+description: "Lift and harden a binary across 33 CPU ISAs into a verified zero-import or WASI WebAssembly module with JANUS-AOT."
+branding:
+  icon: "cpu"
+  color: "orange"
+
+inputs:
+  input:
+    description: "Path to the input binary (ELF, PE, Mach-O, a.out, HEX, SREC, ROM) or built-in showcase key (e.g. unix_v7_pdp11_aout)."
+    required: true
+  output:
+    description: "Output .wasm file path."
+    required: false
+    default: "out.wasm"
+  mode:
+    description: "WASM runtime mode: auto, sandbox, posix, vfb, or vfb_audio."
+    required: false
+    default: "auto"
+  target:
+    description: "WebAssembly ABI target: zero-import, wasi, or wasip2."
+    required: false
+    default: "zero-import"
+  backend:
+    description: "Emitter backend: auto, clang, or direct-wasm (zero-toolchain pure Python)."
+    required: false
+    default: "auto"
+  harden:
+    description: "Enable universal --harden containment guards (-11..-15)."
+    required: false
+    default: "true"
+  wasm-size-opt:
+    description: "Enable -Oz size convergence (zero Binaryen -tnh)."
+    required: false
+    default: "false"
+  wasm-simd128:
+    description: "Enable WebAssembly SIMD128 (-msimd128)."
+    required: false
+    default: "false"
+  emit-sourcemap:
+    description: "Emit SourceMap v3 (.wasm.map) alongside the .wasm output."
+    required: false
+    default: "false"
+  emit-html:
+    description: "Optional path to emit a self-contained single-file HTML5 player."
+    required: false
+    default: ""
+  verify:
+    description: "Instantiate and verify the emitted .wasm live in Node.js."
+    required: false
+    default: "true"
+  version:
+    description: "JANUS-AOT version or git ref to install (defaults to v1.4.0)."
+    required: false
+    default: "v1.4.0"
+
+outputs:
+  wasm-path:
+    description: "Resolved path to the emitted .wasm binary."
+    value: ${{ steps.recomp.outputs.wasm_path }}
+  wasm-sha256:
+    description: "SHA-256 hex digest of the emitted .wasm binary."
+    value: ${{ steps.recomp.outputs.wasm_sha256 }}
+  wasm-bytes:
+    description: "Raw byte size of the emitted .wasm binary."
+    value: ${{ steps.recomp.outputs.wasm_bytes }}
+  backend-used:
+    description: "Actual backend used (clang or direct-wasm)."
+    value: ${{ steps.recomp.outputs.backend_used }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+
+    - name: Install JANUS-AOT
+      shell: bash
+      env:
+        JANUS_REF: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        python3 -m pip install --upgrade pip
+        python3 -m pip install "git+https://github.com/NellInc/janus-aot.git@${JANUS_REF}"
+
+    - name: Recompile and verify WebAssembly binary
+      id: recomp
+      shell: bash
+      env:
+        JANUS_INPUT: ${{ inputs.input }}
+        JANUS_OUTPUT: ${{ inputs.output }}
+        JANUS_MODE: ${{ inputs.mode }}
+        JANUS_TARGET: ${{ inputs.target }}
+        JANUS_BACKEND: ${{ inputs.backend }}
+        JANUS_HARDEN: ${{ inputs.harden }}
+        JANUS_SIZE_OPT: ${{ inputs.wasm-size-opt }}
+        JANUS_SIMD128: ${{ inputs.wasm-simd128 }}
+        JANUS_SOURCEMAP: ${{ inputs.emit-sourcemap }}
+        JANUS_HTML: ${{ inputs.emit-html }}
+        JANUS_VERIFY: ${{ inputs.verify }}
+      run: |
+        set -euo pipefail
+        ARGS=(recomp-wasm "$JANUS_INPUT" --out "$JANUS_OUTPUT" --mode "$JANUS_MODE" --target "$JANUS_TARGET" --backend "$JANUS_BACKEND")
+        if [ "$JANUS_HARDEN" = "true" ]; then ARGS+=(--harden); fi
+        if [ "$JANUS_SIZE_OPT" = "true" ]; then ARGS+=(--wasm-size-opt); fi
+        if [ "$JANUS_SIMD128" = "true" ]; then ARGS+=(--wasm-simd128); fi
+        if [ "$JANUS_SOURCEMAP" = "true" ]; then ARGS+=(--emit-sourcemap); fi
+        if [ -n "$JANUS_HTML" ]; then ARGS+=(--emit-html "$JANUS_HTML"); fi
+        if [ "$JANUS_VERIFY" = "true" ]; then ARGS+=(--verify); fi
+        REPORT="$(janus-aot "${ARGS[@]}")"
+        echo "$REPORT"
+        python3 - "$REPORT" <<'PY' >> "$GITHUB_OUTPUT"
+        import json, sys
+        r = json.loads(sys.argv[1])
+        print(f"wasm_path={r.get('out_path', '')}")
+        print(f"wasm_sha256={r.get('sha256', '')}")
+        print(f"wasm_bytes={r.get('wasm_bytes', 0)}")
+        print(f"backend_used={r.get('backend', '')}")
+        PY

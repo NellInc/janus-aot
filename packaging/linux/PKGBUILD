@@ -1,6 +1,6 @@
 # Maintainer: Eleanor 'Nell' Watson <security@janusrecomp.org>
 pkgname=janus-aot-bin
-pkgver=1.3.0
+pkgver=1.4.0
 pkgrel=1
 pkgdesc="Clean-room Apache-2.0 universal AOT binary recompiler across 33 CPU ISAs, 56 formats, and 144 targets"
 arch=('x86_64')
