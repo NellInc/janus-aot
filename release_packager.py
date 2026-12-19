@@ -369,7 +369,7 @@ def _export_files(pkg_dir: pathlib.Path, dest: pathlib.Path) -> Dict[str, Any]:
             "or run the multi-arch container image (`linux/amd64` + `linux/arm64`) from GHCR:\n\n"
             "```bash\n"
             "brew install nellinc/tap/janus-aot\n"
-            "docker run --rm ghcr.io/nellinc/janus-aot:0.45.0 test-run unix_v7_pdp11_aout\n"
+            "docker run --rm ghcr.io/nellinc/janus-aot:1.0.0 test-run unix_v7_pdp11_aout\n"
             "```\n\n"
             "## Quick start: One-Click Universal Converter & Live WASM Sandbox\n\n"
             "Launch the zero-dependency local Web UI (pure Python stdlib `http.server` + single-file HTML/CSS/JS, "

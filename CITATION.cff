@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use JANUS or JANUS-AOT in your research or engineering work, please cite this software and preprint."
-title: "JANUS-AOT: Clean-Room Ahead-of-Time Binary Recompilation and Hardened Containment Across 32 CPU Architectures"
-version: "0.46.0"
-date-released: "2026-12-10"
+title: "JANUS-AOT: Clean-Room Ahead-of-Time Binary Recompilation and Hardened Containment Across 33 CPU Architectures"
+version: "1.0.0"
+date-released: "2026-12-19"
 license: "Apache-2.0"
 type: software
 repository-code: "https://github.com/NellInc/janus-aot"
@@ -22,11 +22,11 @@ keywords:
   - control-flow integrity
 preferred-citation:
   type: article
-  title: "JANUS: Clean-Room Ahead-of-Time Binary Recompilation and Hardened Containment Across 32 CPU Architectures (1973 to 2026+)"
+  title: "JANUS: Clean-Room Ahead-of-Time Binary Recompilation and Hardened Containment Across 33 CPU Architectures (1973 to 2026+)"
   authors:
     - family-names: "Watson"
       given-names: "Eleanor 'Nell'"
       affiliation: "Creed Space; European Responsible AI Office (EURAIO); University of Gloucestershire"
   year: 2026
   url: "https://janusrecomp.org/paper.html"
-  notes: "Draft Technical Preprint, JANUS-AOT v0.46.0"
+  notes: "Technical Preprint, JANUS-AOT v1.0.0"
