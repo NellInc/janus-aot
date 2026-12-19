@@ -25,10 +25,10 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       JANUS_NO_ROSETTA: "1"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install JANUS-AOT and Hypothesis
@@ -37,6 +37,10 @@ jobs:
           python -m pip install --no-build-isolation . pytest hypothesis
       - name: Run Hypothesis parser, decoder, optimizer, and --harden property suite
         run: python -B -m pytest -p no:cacheprovider fuzz/test_hypothesis_properties.py tests/test_lifted_ub_matrix.py -v
+      - name: Run C runtime LibFuzzer / ASan / UBSan smoke (EH, signals, atomics, VFS)
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang libclang-rt-18-dev
+          python3 fuzz/run_c_runtime_fuzz.py --seconds 10
       - name: Run bounded Atheris fuzzing on schedule or manual dispatch
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
@@ -46,7 +50,7 @@ jobs:
           python3 fuzz/fuzz_decoders.py fuzz/corpus/ -max_total_time=60 -max_len=4096
       - name: Upload crash reproducers if any
         if: failure()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-crashes
           path: crash-*

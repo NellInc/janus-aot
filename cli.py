@@ -134,6 +134,21 @@ def _lift_by_arch(driver, prefix: str | None, strict: bool):
     return lift_any_driver(driver, prefix=prefix, strict=strict)
 
 
+def _import_release_packager(command: str):
+    import importlib
+
+    target = f"{__package__}.release_packager" if __package__ else "release_packager"
+    try:
+        return importlib.import_module(".release_packager", __package__)
+    except ModuleNotFoundError as exc:
+        if exc.name in {target, "janus_aot.release_packager", "release_packager"}:
+            raise RuntimeError(
+                f"'{command}' requires janus_aot.release_packager, which is only shipped "
+                "in the standalone janus-aot packaging checkout (not this Janus checkout)"
+            ) from None
+        raise
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="janus-aot", description="JANUS-AOT clean-room universal driver converter (33 ISAs, 56 formats, 144 targets, Rosetta-free)")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -311,6 +326,12 @@ def main(argv: list[str] | None = None) -> int:
     p_w64.add_argument("--arch", choices=("x86_64", "arm64", "both"), default="x86_64")
     p_w64.add_argument("--verify-rosetta", action="store_true")
 
+    p_pb = sub.add_parser("build-pathb", help="Lift a legacy driver into a Ring-3 Path B zero-signing cross-ISA bundle for Windows 11 x64 or ARM64")
+    p_pb.add_argument("--source", required=True, help="Path to source driver binary or built-in driver key")
+    p_pb.add_argument("--target", choices=("win11-x64", "win11-arm64"), default="win11-x64")
+    p_pb.add_argument("--out-dir", required=True)
+    p_pb.add_argument("--non-strict", action="store_true")
+
     p_wd = sub.add_parser("build-wasm-demo", help="Reproducibly lift & compile zero-import browser WebAssembly showcase modules")
     p_wd.add_argument(
         "demo",
@@ -339,6 +360,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rw.add_argument("--non-strict", action="store_true", help="Allow partial lifting on unsupported opcodes")
     p_rw.add_argument("--wasm-size-opt", dest="wasm_size_opt", action="store_true", help="Apply -Oz size convergence")
     p_rw.add_argument("--wasm-simd128", dest="wasm_simd128", action="store_true", help="Enable WebAssembly SIMD128 (-msimd128)")
+    p_rw.add_argument("--wasm-threads", dest="wasm_threads", action="store_true", help="Enable WebAssembly SharedArrayBuffer Threads & Atomics (-matomics -mbulk-memory)")
     p_rw.add_argument("--no-opt-hot-loops", dest="no_opt_hot_loops", action="store_true", help="Disable Pass (e)/(f)/(g) dead-flag, reg-cache, self-loop, and gate-fusion passes")
     p_rw.add_argument("--emit-sourcemap", dest="emit_sourcemap", action="store_true", help="Emit SourceMap v3 (.wasm.map) and guest-VA mapping bundle")
     p_rw.add_argument("--emit-html", dest="emit_html", default=None, help="Emit a self-contained single-file HTML5 player embedding the compiled .wasm")
@@ -580,6 +602,7 @@ def main(argv: list[str] | None = None) -> int:
             backend=str(args.backend),
             opt_hot_loops=(not bool(args.no_opt_hot_loops)),
             enable_simd128=bool(args.wasm_simd128),
+            enable_threads=bool(args.wasm_threads),
             emit_sourcemap=bool(args.emit_sourcemap),
             emit_html=args.emit_html,
         )
@@ -633,14 +656,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if res.passed else 1
 
     if args.cmd == "package-release":
-        from .release_packager import build_release_bundle
-        rep = build_release_bundle(args.out_dir, verify_venv=bool(args.verify))
+        try:
+            rp = _import_release_packager("package-release")
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        rep = rp.build_release_bundle(args.out_dir, verify_venv=bool(args.verify))
         print(json.dumps(rep, indent=2))
         return 0 if rep.get("passed") else 1
 
     if args.cmd == "export-standalone":
-        from .release_packager import export_standalone_repo
-        rep = export_standalone_repo(args.out_dir)
+        try:
+            rp = _import_release_packager("export-standalone")
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        rep = rp.export_standalone_repo(args.out_dir)
         print(json.dumps(rep, indent=2))
         return 0 if rep.get("passed") else 1
 
@@ -919,6 +950,43 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(out, indent=2))
         ok = all(a["valid"] for a in audits) and (not args.verify_rosetta or out["rosetta_bridge"]["exit_code"] == 0)
         return 0 if ok else 1
+
+    if args.cmd == "build-pathb":
+        import hashlib
+        from .universal_converter import _resolve_source_driver
+        drv = _resolve_source_driver(args.source)
+        lifted = lift_any_driver(drv, strict=(not args.non_strict))
+        out_dir = Path(args.out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        stem = Path(drv.name).stem
+        c_path = out_dir / f"{stem}_lifted_{args.target.replace('-', '_')}_pathb.c"
+        c_path.write_text(lifted.c_source, encoding="utf-8")
+        target_arch = "amd64" if args.target == "win11-x64" else "arm64"
+        manifest = {
+            "schema": "janus.aot.pathb_bundle.v1",
+            "source_name": drv.name,
+            "source_arch": drv.arch,
+            "source_format": drv.fmt,
+            "target": args.target,
+            "target_arch": target_arch,
+            "execution_ring": "ring3_user_mode_nt_executive_over_inbox_winusb_cross_isa_aot",
+            "foreign_driver_ran_in_ring0": False,
+            "lifted_blocks": lifted.block_count,
+            "lifted_insns": lifted.insn_count,
+            "unsupported_insns": len(getattr(lifted, "unsupported", [])),
+            "c_file": c_path.name,
+            "c_sha256": hashlib.sha256(c_path.read_bytes()).hexdigest(),
+            "credits": {
+                "hardware_credit": False,
+                "signing_credit": False,
+                "legal_credit": False,
+                "publication_credit": False,
+            },
+        }
+        m_path = out_dir / f"{stem}_pathb_manifest.json"
+        m_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(json.dumps(manifest, indent=2, sort_keys=True))
+        return 0 if manifest["unsupported_insns"] == 0 else 1
 
     if args.cmd == "batch":
         from .batch import run_batch_manifest

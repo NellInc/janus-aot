@@ -68,6 +68,34 @@ static inline int janus_pthread_join(janus_host_thread_t *thr, uint64_t *out_ret
     return -JANUS_ENOSYS;
 }
 
+#elif defined(__wasm__) && defined(JANUS_WASM_THREADS)
+static JANUS_THR_UNUSED _Thread_local janus_guest_tls_t *g_janus_current_tls = NULL;
+
+static inline void janus_bind_thread_tls(janus_guest_tls_t *tls) { g_janus_current_tls = tls; }
+static inline janus_guest_tls_t *janus_current_thread_tls(void) { return g_janus_current_tls; }
+
+static inline uint32_t janus_wasm_atomic_fetch_add32(volatile uint32_t *addr, uint32_t delta) {
+    return __atomic_fetch_add((uint32_t *)addr, delta, __ATOMIC_SEQ_CST);
+}
+
+static inline uint32_t janus_wasm_atomic_load32(const volatile uint32_t *addr) {
+    return __atomic_load_n((const uint32_t *)addr, __ATOMIC_SEQ_CST);
+}
+
+static inline void janus_wasm_atomic_store32(volatile uint32_t *addr, uint32_t val) {
+    __atomic_store_n((uint32_t *)addr, val, __ATOMIC_SEQ_CST);
+}
+
+static inline int janus_wasm_futex_wait32(volatile int32_t *addr, int32_t expected, int64_t timeout_ns) {
+    return __builtin_wasm_memory_atomic_wait32((int32_t *)addr, expected, timeout_ns);
+}
+
+static inline int janus_wasm_futex_wake32(volatile int32_t *addr, uint32_t count) {
+    return (int)__builtin_wasm_memory_atomic_notify((int32_t *)addr, count);
+}
+
+typedef struct { uint32_t worker_id; janus_thread_cpu_t *cpu; } janus_host_thread_t;
+
 #elif defined(__unix__) || defined(__APPLE__)
 #include <pthread.h>
 #include <errno.h>

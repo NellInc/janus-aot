@@ -1,18 +1,19 @@
-# JANUS-AOT (v1.5.0)
+# JANUS-AOT (v1.6.0)
 
-**Clean-room Apache-2.0 ahead-of-time (AOT) binary recompilation, universal `--harden` containment, and cross-ISA WebAssembly/native lifting across 33 CPU architectures (1973 to 2026+).**
+**Clean-room Apache-2.0 ahead-of-time (AOT) binary recompilation, universal `--harden` containment, formal CBMC proofs, and cross-ISA WebAssembly/native lifting across 33 CPU architectures (1973 to 2026+).**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Live Playground](https://img.shields.io/badge/Live%20Playground-janusrecomp.org-C94A1E.svg)](https://janusrecomp.org)
-[![Technical Paper](https://img.shields.io/badge/Paper-v1.5.0%20PDF-15803d.svg)](https://janusrecomp.org/paper.html)
+[![Technical Paper](https://img.shields.io/badge/Paper-v1.6.0%20PDF-15803d.svg)](https://janusrecomp.org/paper.html)
 
-`JANUS-AOT` deterministically lifts unmodified machine code across **33 CPU ISAs (+ IEC 61131-3 PLC IL)** and **56 fuzzed binary format families** into readable, auditable C11 or directly into zero-import WebAssembly 1.0, injects five fail-closed containment guards (`--harden`), and compiles to **144 output targets** (W^X-clean native executables, kernel modules, zero-import WebAssembly sandboxes, WASI Preview 1/2 modules, and bidirectional vintage machine code) with zero dependence on Apple Rosetta 2 (`JANUS_NO_ROSETTA=1`).
+`JANUS-AOT` deterministically lifts unmodified machine code across **33 CPU ISAs (+ IEC 61131-3 PLC IL)** and **56 fuzzed binary format families** into readable, auditable C11 or directly into zero-import WebAssembly 1.0 across all **14 Tier-1 ISAs + IEEE-754 FP**, injects five formally CBMC-verified fail-closed containment guards (`--harden`), and compiles to **144 output targets** (W^X-clean native executables, kernel modules, zero-import WebAssembly sandboxes, `--wasm-threads` SharedArrayBuffer workers, WASI Preview 1/2 runnable `wasmtime` components, and bidirectional vintage machine code) with zero dependence on Apple Rosetta 2 (`JANUS_NO_ROSETTA=1`).
 
-- **Live interactive playground (139 zero-import WASM demos + in-browser Direct-WASM compiler):** [https://janusrecomp.org](https://janusrecomp.org)
-- **Interactive v1.5.0 benchmarks dashboard:** [https://janusrecomp.org/benchmarks.html](https://janusrecomp.org/benchmarks.html)
-- **Technical paper & compiled PDF:** [https://janusrecomp.org/paper.html](https://janusrecomp.org/paper.html)
-- **Formal security & containment model:** [SECURITY_MODEL.md](SECURITY_MODEL.md)
-- **Playground, paper & Windows in-place engine repo:** [https://github.com/NellInc/Janus](https://github.com/NellInc/Janus)
+- **Live interactive playground (139 zero-import WASM demos, 97.8% upstream, 346.9 KB eager boot, in-browser 14-ISA Direct-WASM compiler):** [https://janusrecomp.org](https://janusrecomp.org)
+- **Interactive v1.6.0 benchmarks, Unicorn 103K oracle & CBMC formal proofs:** [https://janusrecomp.org/benchmarks.html](https://janusrecomp.org/benchmarks.html)
+- **Technical paper & compiled PDF (`v1.6.0`):** [https://janusrecomp.org/paper.html](https://janusrecomp.org/paper.html)
+- **Formal security & containment model:** [SECURITY_MODEL.md](SECURITY_MODEL.md) · **Showcase Provenance Ledger:** [PROVENANCE.md](PROVENANCE.md)
+- **Embeddable JS/TS Web SDK (`@nellinc/janus-aot-web`):** [packaging/npm/README.md](packaging/npm/README.md)
+- **Playground, paper, AE Docker bundle & Windows in-place engine repo:** [https://github.com/NellInc/Janus](https://github.com/NellInc/Janus)
 
 ---
 
@@ -28,12 +29,12 @@ janus-aot --help
 ### Multi-Arch Docker / GHCR (no local install)
 
 ```bash
-docker run --rm ghcr.io/nellinc/janus-aot:1.5.0 test-run unix_v7_pdp11_aout
+docker run --rm ghcr.io/nellinc/janus-aot:1.6.0 test-run unix_v7_pdp11_aout
 ```
 
 ### Standalone Binaries, Linux `.deb`/`.rpm`, Nix, AUR, or Python Wheel
 
-- **Zero-Python single-file executables (SLSA Level 2 attested):** Download `janus-aot-macos-arm64`, `janus-aot-linux-x86_64`, `janus-aot-windows-x86_64.exe`, `janus-aot_1.5.0_amd64.deb`, `janus-aot-1.5.0-1.x86_64.rpm`, and PEP 517 `.whl` from [GitHub Releases](https://github.com/NellInc/janus-aot/releases/tag/v1.5.0).
+- **Zero-Python single-file executables (SLSA Level 2 attested):** Download `janus-aot-macos-arm64`, `janus-aot-linux-x86_64`, `janus-aot-windows-x86_64.exe`, `janus-aot_1.6.0_amd64.deb`, `janus-aot-1.6.0-1.x86_64.rpm`, and PEP 517 `.whl` from [GitHub Releases](https://github.com/NellInc/janus-aot/releases/tag/v1.6.0).
 - **Nix flake:** `nix run github:NellInc/janus-aot -- --help`
 - **From source (Python 3.11+):**
 

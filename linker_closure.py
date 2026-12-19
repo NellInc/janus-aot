@@ -347,3 +347,48 @@ uint64_t janus_dlsym_lookup(uint64_t handle_base_va, const char *sym) {{
     return 0ULL;
 }}
 """
+
+
+def build_multi_dso_eh_harness_c(
+    plan: DynamicClosurePlan,
+    eh_tables_c: str,
+    runtime_eh_header_dir: Path,
+    eh_prefix: str = "dso_eh",
+) -> str:
+    """Emit a self-contained C11 multi-DSO dynamic closure + cross-DSO C++ EH verification unit.
+
+    Links the static CFI-registered module registry (`janus_dlopen_handle` / `janus_dlsym_lookup`),
+    the unified DWARF/Itanium EH unwind catalog, and a CFI allowlist checker covering every
+    exported VA across all linked userland modules.
+    """
+    reg_c = emit_static_module_registry_c(plan)
+    eh_clean = eh_tables_c.replace('#include "runtime_eh.h"', "")
+    cfi_list = ", ".join(f"0x{va:016X}ULL" for va in sorted(plan.cfi_registered_vas)) or "0ULL"
+    return f"""/* JANUS-AOT Multi-DSO Dynamic Closure + Cross-DSO C++ Exception Unwind Harness */
+#include <stdint.h>
+#include <stddef.h>
+#include "{(runtime_eh_header_dir / "runtime_eh.h").as_posix()}"
+
+{reg_c}
+
+{eh_clean}
+
+static const janus_eh_catalog_t {eh_prefix}_catalog = {{
+    {eh_prefix}_fdes, {eh_prefix}_fde_count,
+    {eh_prefix}_callsites, {eh_prefix}_callsite_count,
+    {eh_prefix}_actions, {eh_prefix}_action_count,
+    {eh_prefix}_cfi_ops, {eh_prefix}_cfi_op_count,
+    {eh_prefix}_rtti_types, {eh_prefix}_rtti_type_count,
+    {eh_prefix}_rtti_bases
+}};
+
+static const uint64_t g_janus_dso_cfi_allowlist[] = {{ {cfi_list} }};
+static const size_t g_janus_dso_cfi_count = {len(plan.cfi_registered_vas)}u;
+
+static int janus_dso_cfi_is_allowed(uint64_t target_va) {{
+    for (size_t i = 0; i < g_janus_dso_cfi_count; ++i) {{
+        if (g_janus_dso_cfi_allowlist[i] == target_va) return 1;
+    }}
+    return 0;
+}}
+"""

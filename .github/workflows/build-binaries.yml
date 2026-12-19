@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing GitHub Release tag to attach binaries to (e.g. v1.5.0)"
+        description: "Existing GitHub Release tag to attach binaries to (e.g. v1.6.0)"
         required: true
-        default: "v1.5.0"
+        default: "v1.6.0"
 
 permissions:
   contents: read
@@ -35,10 +35,10 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       JANUS_NO_ROSETTA: "1"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Require the checked-out release tag and package version to agree
@@ -136,7 +136,7 @@ jobs:
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
           wix build packaging\windows\Package.wxs -arch x64 -d "JanusVersion=$ver" -d "JanusExePath=dist\janus-aot-windows-x86_64.exe" -o "dist\janus-aot-$ver-x64.msi"
           if (-not (Test-Path "dist\janus-aot-$ver-x64.msi")) { throw "Expected .msi not produced" }
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: bin-${{ matrix.asset }}
           path: |
@@ -151,10 +151,10 @@ jobs:
     needs: build-binary
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           path: all-bins
           merge-multiple: true
@@ -284,7 +284,7 @@ jobs:
             --clobber \
             --repo "${{ github.repository }}"
       - name: Generate SLSA Level 2 build provenance attestations
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             all-bins/janus-aot-macos-arm64

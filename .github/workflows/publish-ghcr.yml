@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release version tag (e.g. 1.5.0)"
+        description: "Release version tag (e.g. 1.6.0)"
         required: true
 
 permissions:
@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -142,7 +142,7 @@ jobs:
             test "$(remote_digest "$status")" = "$DIGEST"
           done
       - name: Generate SLSA Level 2 container provenance attestation
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-name: ghcr.io/nellinc/janus-aot
           subject-digest: ${{ steps.image.outputs.digest }}

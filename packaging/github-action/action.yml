@@ -36,6 +36,10 @@ inputs:
     description: "Enable WebAssembly SIMD128 (-msimd128)."
     required: false
     default: "false"
+  wasm-threads:
+    description: "Enable WebAssembly shared-memory atomics and threads (-matomics -mbulk-memory)."
+    required: false
+    default: "false"
   emit-sourcemap:
     description: "Emit SourceMap v3 (.wasm.map) alongside the .wasm output."
     required: false
@@ -49,9 +53,9 @@ inputs:
     required: false
     default: "true"
   version:
-    description: "JANUS-AOT version or git ref to install (defaults to v1.5.0)."
+    description: "JANUS-AOT version or git ref to install (defaults to v1.6.0)."
     required: false
-    default: "v1.5.0"
+    default: "v1.6.0"
 
 outputs:
   wasm-path:
@@ -71,7 +75,7 @@ runs:
   using: "composite"
   steps:
     - name: Set up Python 3.12
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@v7
       with:
         python-version: "3.12"
 
@@ -96,6 +100,7 @@ runs:
         JANUS_HARDEN: ${{ inputs.harden }}
         JANUS_SIZE_OPT: ${{ inputs.wasm-size-opt }}
         JANUS_SIMD128: ${{ inputs.wasm-simd128 }}
+        JANUS_THREADS: ${{ inputs.wasm-threads }}
         JANUS_SOURCEMAP: ${{ inputs.emit-sourcemap }}
         JANUS_HTML: ${{ inputs.emit-html }}
         JANUS_VERIFY: ${{ inputs.verify }}
@@ -105,6 +110,7 @@ runs:
         if [ "$JANUS_HARDEN" = "true" ]; then ARGS+=(--harden); fi
         if [ "$JANUS_SIZE_OPT" = "true" ]; then ARGS+=(--wasm-size-opt); fi
         if [ "$JANUS_SIMD128" = "true" ]; then ARGS+=(--wasm-simd128); fi
+        if [ "$JANUS_THREADS" = "true" ]; then ARGS+=(--wasm-threads); fi
         if [ "$JANUS_SOURCEMAP" = "true" ]; then ARGS+=(--emit-sourcemap); fi
         if [ -n "$JANUS_HTML" ]; then ARGS+=(--emit-html "$JANUS_HTML"); fi
         if [ "$JANUS_VERIFY" = "true" ]; then ARGS+=(--verify); fi

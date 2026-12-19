@@ -193,6 +193,7 @@ static inline int janus_eh_rtti_can_catch(
     if (!rt) return 0;
     int found = 0;
     int64_t best_off = 0;
+    if (!cat->rtti_bases) return 0;
     for (uint32_t i = 0u; i < rt->base_count; ++i) {
         const janus_eh_rtti_base_t *edge = &cat->rtti_bases[rt->base_start + i];
         if (!edge->is_public) continue;
@@ -216,8 +217,12 @@ static inline int janus_eh_replay_frame_cfi(
     const janus_eh_catalog_t *cat,
     const janus_shadow_eh_frame_t *frame
 ) {
-    if (frame->fde_idx >= cat->fde_count) return JANUS_EH_UNHANDLED;
+    if (!s->mem || frame->fde_idx >= cat->fde_count) return JANUS_EH_UNHANDLED;
     const janus_eh_fde_t *fde = &cat->fdes[frame->fde_idx];
+    if (fde->cfi_start > cat->cfi_op_count || fde->cfi_count > cat->cfi_op_count - fde->cfi_start) {
+        s->trap_code = JANUS_TRAP_BOUNDS;
+        return JANUS_TRAP_BOUNDS;
+    }
     uint64_t sp = frame->guest_sp;
     uint64_t cfa = sp;
     s->regs[7] = sp;
@@ -231,7 +236,7 @@ static inline int janus_eh_replay_frame_cfi(
             cfa = (uint64_t)((int64_t)base + (int64_t)op->offset);
         } else if (op->op == JANUS_CFI_RESTORE_REG_CFA) {
             uint64_t addr = (uint64_t)((int64_t)cfa + (int64_t)op->offset);
-            if (addr < 4096ULL || addr + 8ULL > s->mem_len) {
+            if (addr < 4096ULL || addr > s->mem_len || s->mem_len - addr < 8ULL) {
                 s->trap_code = JANUS_TRAP_BOUNDS;
                 return JANUS_TRAP_BOUNDS;
             }
@@ -245,7 +250,7 @@ static inline int janus_eh_replay_frame_cfi(
             s->regs[7] = sp;
             cfa = sp;
         } else if (op->op == JANUS_CFI_WIN64_POP_REG) {
-            if (sp < 4096ULL || sp + 8ULL > s->mem_len) {
+            if (sp < 4096ULL || sp > s->mem_len || s->mem_len - sp < 8ULL) {
                 s->trap_code = JANUS_TRAP_BOUNDS;
                 return JANUS_TRAP_BOUNDS;
             }
@@ -259,7 +264,7 @@ static inline int janus_eh_replay_frame_cfi(
             cfa = sp;
         } else if (op->op == JANUS_CFI_WIN64_RESTORE_REG) {
             uint64_t addr = (uint64_t)((int64_t)sp + (int64_t)op->offset);
-            if (addr < 4096ULL || addr + 8ULL > s->mem_len) {
+            if (addr < 4096ULL || addr > s->mem_len || s->mem_len - addr < 8ULL) {
                 s->trap_code = JANUS_TRAP_BOUNDS;
                 return JANUS_TRAP_BOUNDS;
             }
@@ -279,6 +284,10 @@ static inline const janus_eh_callsite_t *janus_eh_bsearch_callsite(
     const janus_eh_fde_t *fde,
     uint64_t call_site_va
 ) {
+    if (!cat->callsites || fde->callsite_start > cat->callsite_count ||
+        fde->callsite_count > cat->callsite_count - fde->callsite_start) {
+        return NULL;
+    }
     int32_t lo = 0;
     int32_t hi = (int32_t)fde->callsite_count - 1;
     while (lo <= hi) {
@@ -349,7 +358,8 @@ static inline int janus_eh_raise_exception(
         const janus_eh_callsite_t *cs = janus_eh_bsearch_callsite(cat, fde, fr->call_site_va);
         if (!cs || cs->landing_pad == 0ULL || cs->action_head < 0) continue;
         int32_t act_idx = cs->action_head;
-        while (act_idx >= 0 && (uint32_t)act_idx < cat->action_count) {
+        uint32_t act_steps = 0u;
+        while (act_idx >= 0 && (uint32_t)act_idx < cat->action_count && act_steps++ < 64u) {
             const janus_eh_action_t *act = &cat->actions[act_idx];
             if (act->type_filter != 0) {
                 int64_t cand_adj = 0;
@@ -373,6 +383,10 @@ static inline int janus_eh_raise_exception(
 
     for (int32_t d = (int32_t)s->eh_depth - 1; d > found_depth; --d) {
         const janus_shadow_eh_frame_t *fr = &s->eh_stack[d];
+        if (fr->fde_idx >= cat->fde_count) {
+            s->trap_code = JANUS_TRAP_BOUNDS;
+            return JANUS_TRAP_BOUNDS;
+        }
         const janus_eh_fde_t *fde = &cat->fdes[fr->fde_idx];
         const janus_eh_callsite_t *cs = janus_eh_bsearch_callsite(cat, fde, fr->call_site_va);
         if (cs && cs->landing_pad != 0ULL && s->cleanup_hook) {

@@ -136,8 +136,12 @@ static inline int janus_sig_poll_checkpoint(janus_sig_proc_table_t *proc, janus_
         thr->altstack.ss_flags |= JANUS_SS_ONSTACK;
     }
 
+    if (!thr->mem || frame_top < sizeof(janus_guest_sigframe_t) + 4096ULL) {
+        thr->trap_code = -11;
+        return -11;
+    }
     uint64_t frame_va = (frame_top - sizeof(janus_guest_sigframe_t)) & ~15ULL;
-    if (frame_va < 4096ULL || frame_va + sizeof(janus_guest_sigframe_t) > thr->mem_len) {
+    if (frame_va < 4096ULL || frame_va > thr->mem_len || thr->mem_len - frame_va < sizeof(janus_guest_sigframe_t)) {
         thr->trap_code = -11;
         return -11;
     }
@@ -168,13 +172,14 @@ static inline int janus_sig_poll_checkpoint(janus_sig_proc_table_t *proc, janus_
 
 static inline int janus_guest_sigreturn(janus_sig_thread_ctx_t *thr) {
     uint64_t frame_va = thr->sp;
-    if (frame_va < 4096ULL || frame_va + sizeof(janus_guest_sigframe_t) > thr->mem_len) {
+    if (!thr->mem || frame_va < 4096ULL || frame_va > thr->mem_len || thr->mem_len - frame_va < sizeof(janus_guest_sigframe_t)) {
         thr->trap_code = -11;
         return -11;
     }
     janus_guest_sigframe_t frame;
     __builtin_memcpy(&frame, &thr->mem[frame_va], sizeof(frame));
     if (frame.magic != JANUS_SIGFRAME_MAGIC) { thr->trap_code = -13; return -13; }
+    if (thr->cfi_is_valid && !thr->cfi_is_valid(frame.saved_pc)) { thr->trap_code = -13; return -13; }
     for (unsigned i = 0u; i < 16u; ++i) thr->regs[i] = frame.saved_regs[i];
     thr->pc = frame.saved_pc;
     thr->sp = frame.saved_sp;
@@ -185,7 +190,7 @@ static inline int janus_guest_sigreturn(janus_sig_thread_ctx_t *thr) {
 }
 
 static inline int janus_guest_setjmp(janus_sig_thread_ctx_t *thr, uint64_t env_va, uint64_t resume_pc) {
-    if (env_va < 4096ULL || env_va + sizeof(janus_guest_jmpbuf_t) > thr->mem_len) {
+    if (!thr->mem || env_va < 4096ULL || env_va > thr->mem_len || thr->mem_len - env_va < sizeof(janus_guest_jmpbuf_t)) {
         thr->trap_code = -11;
         return -11;
     }
@@ -203,7 +208,7 @@ static inline int janus_guest_setjmp(janus_sig_thread_ctx_t *thr, uint64_t env_v
 }
 
 static inline int janus_guest_longjmp(janus_sig_thread_ctx_t *thr, uint64_t env_va, int val) {
-    if (env_va < 4096ULL || env_va + sizeof(janus_guest_jmpbuf_t) > thr->mem_len) {
+    if (!thr->mem || env_va < 4096ULL || env_va > thr->mem_len || thr->mem_len - env_va < sizeof(janus_guest_jmpbuf_t)) {
         thr->trap_code = -11;
         return -11;
     }
@@ -247,6 +252,7 @@ static inline int janus_CreateFiber(janus_sig_thread_ctx_t *thr, uint64_t stack_
 static inline int janus_SwitchToFiber(janus_sig_thread_ctx_t *thr, uint32_t target_id) {
     if (target_id >= JANUS_MAX_FIBERS || !thr->fibers[target_id].in_use) return -22;
     uint32_t cur = thr->current_fiber;
+    if (cur >= JANUS_MAX_FIBERS) return -22;
     janus_win32_fiber_t *f_cur = &thr->fibers[cur];
     for (unsigned i = 0u; i < 16u; ++i) f_cur->regs[i] = thr->regs[i];
     f_cur->sp = thr->sp; f_cur->pc = thr->pc; f_cur->eh_depth = thr->eh_depth;
