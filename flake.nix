@@ -2,7 +2,7 @@
   description = "JANUS-AOT: Clean-room Apache-2.0 universal AOT binary recompiler across 33 CPU ISAs, 56 formats, and 144 targets";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
@@ -47,8 +47,8 @@
         devShells.default = pkgs.mkShell {
           packages = [
             janus-aot
-            pkgs.llvmPackages_19.clang-unwrapped
-            pkgs.llvmPackages_19.lld
+            pkgs.llvmPackages.clang-unwrapped
+            pkgs.llvmPackages.lld
             pkgs.binaryen
             pkgs.nodejs_22
             py.pkgs.pytest

@@ -22,9 +22,9 @@
               System="yes" />
         </Component>
         <Component Id="JanusDocs" Guid="C81F20B4-7D8E-4A31-B08F-512C339E7C44">
-          <File Id="LicenseFile" Source="..\..\LICENSE" Name="LICENSE.txt" KeyPath="yes" />
-          <File Id="NoticesFile" Source="..\..\THIRD_PARTY_NOTICES.md" Name="THIRD_PARTY_NOTICES.md" />
-          <File Id="SecurityModelFile" Source="..\..\SECURITY_MODEL.md" Name="SECURITY_MODEL.md" />
+          <File Id="LicenseFile" Source="LICENSE" Name="LICENSE.txt" KeyPath="yes" />
+          <File Id="NoticesFile" Source="THIRD_PARTY_NOTICES.md" Name="THIRD_PARTY_NOTICES.md" />
+          <File Id="SecurityModelFile" Source="SECURITY_MODEL.md" Name="SECURITY_MODEL.md" />
         </Component>
       </Directory>
     </StandardDirectory>
