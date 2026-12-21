@@ -37,7 +37,7 @@ jobs:
           python -m pip install --no-build-isolation . pytest hypothesis
       - name: Run Hypothesis parser, decoder, optimizer, and --harden property suite
         run: python -B -m pytest -p no:cacheprovider fuzz/test_hypothesis_properties.py tests/test_lifted_ub_matrix.py -v
-      - name: Run C runtime LibFuzzer / ASan / UBSan campaign (6 surfaces: EH, signals, atomics, VFS, reloc closure, stateful VFS FSM)
+      - name: "Run C runtime LibFuzzer / ASan / UBSan campaign (6 surfaces)"
         run: |
           sudo apt-get update && sudo apt-get install -y clang libclang-rt-18-dev
           python3 fuzz/run_c_runtime_fuzz.py --seconds 60
