@@ -53,9 +53,9 @@ inputs:
     required: false
     default: "true"
   version:
-    description: "JANUS-AOT version or git ref to install (defaults to v1.6.0)."
+    description: "JANUS-AOT version or git ref to install (defaults to v2.0.0)."
     required: false
-    default: "v1.6.0"
+    default: "v2.0.0"
 
 outputs:
   wasm-path:

@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing GitHub Release tag to attach binaries to (e.g. v1.6.0)"
+        description: "Existing GitHub Release tag to attach binaries to (e.g. v2.0.0)"
         required: true
-        default: "v1.6.0"
+        default: "v2.0.0"
 
 permissions:
   contents: read
@@ -64,14 +64,32 @@ jobs:
           python -m pip install --no-build-isolation .
       - name: Build single-file executable
         shell: bash
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: |
+          set -euo pipefail
           cat > _entry.py <<'PY'
           import sys
           from janus_aot.cli import main
           raise SystemExit(main())
           PY
+          PYI_EXTRA=()
+          if [ "${{ matrix.os }}" = "macos-15" ] && [ -n "${MACOS_SIGN_P12:-}" ] && [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+            KEYCHAIN="$RUNNER_TEMP/janus-signing.keychain-db"
+            KEYCHAIN_PW="$(openssl rand -hex 24)"
+            echo "$MACOS_SIGN_P12" | base64 --decode > "$RUNNER_TEMP/dev_id.p12"
+            security create-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
+            security import "$RUNNER_TEMP/dev_id.p12" -P "${MACOS_SIGN_P12_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+            security list-keychain -d user -s "$KEYCHAIN"
+            PYI_EXTRA+=(--codesign-identity "$MACOS_SIGN_IDENTITY")
+          fi
           pyinstaller --onefile --clean --noconfirm \
             --name "${{ matrix.asset }}" \
+            "${PYI_EXTRA[@]}" \
             --collect-all capstone \
             --collect-all pefile \
             --collect-submodules janus_aot \

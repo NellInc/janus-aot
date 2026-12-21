@@ -45,7 +45,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip "setuptools>=77.0" build pytest hypothesis unicorn
           python -m pip install -e ".[dev]"
-      - name: Run complete fast + contract + v1.4-v1.6 test suites
+      - name: Run complete fast + contract + v1.4-v2.0 test suites
         run: |
           python -B -m pytest -p no:cacheprovider -v \
             tests/test_fast_smoke.py \
@@ -60,6 +60,10 @@ jobs:
             tests/test_recomp_wasm_v15.py \
             tests/test_v16_compiler_frontiers.py \
             tests/test_v16_formal_and_fuzz.py \
+            tests/test_v20_llvm_ir_and_translator.py \
+            tests/test_v20_simd128.py \
+            tests/test_v20_cpp_dso_eh_and_mt.py \
+            tests/test_v20_wasip2_upstream_and_hosts.py \
             fuzz/test_hypothesis_properties.py
       - name: Run external Unicorn differential oracle & CBMC formal proof
         run: |

@@ -30,7 +30,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld gcc tcpdump
+          sudo apt-get install -y clang libclang-rt-18-dev lld llvm gcc tcpdump
       - name: Install JANUS-AOT & test dependencies
         run: |
           python -m pip install --upgrade pip "setuptools>=77.0" build pytest

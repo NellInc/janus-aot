@@ -615,10 +615,11 @@ def _discover_switch_targets_in_fn(driver: LoadedDriver, fn_begin: int, fn_end: 
     targets: List[int] = []
     base = driver.image_base
     # Pattern: `mov reg32, dword ptr [rbase + ridx*4 + disp]` where disp is an RVA table in the image
-    for va in sorted(insns):
-        if not (fn_begin <= va < fn_end):
+    # Iterate only VAs inside [fn_begin, fn_end) in O(fn_size) instead of sorting all insns per function!
+    for va in range(fn_begin, fn_end):
+        ins = insns.get(va)
+        if ins is None:
             continue
-        ins = insns[va]
         cs = ins.cs_insn
         if ins.mnemonic in ("mov", "movsxd") and len(cs.operands) == 2:
             op1 = cs.operands[1]
@@ -3531,6 +3532,10 @@ def _emit_insn_x64(
             "else if (_leaf == 7u && _sub == 0u) { c->r[X64_RAX] = 0ull; c->r[X64_RBX] = 0x00000108ull; c->r[X64_RCX] = 0ull; c->r[X64_RDX] = 0ull; } "
             "else { c->r[X64_RAX] = 0ull; c->r[X64_RBX] = 0ull; c->r[X64_RCX] = 0ull; c->r[X64_RDX] = 0ull; } }"
         )
+        return lines, False
+
+    if mn == "leave":
+        lines.append("    c->r[X64_RSP] = c->r[X64_RBP]; c->r[X64_RBP] = x64_pop64(c);")
         return lines, False
 
     if mn == "ret":
