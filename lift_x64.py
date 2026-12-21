@@ -1541,13 +1541,13 @@ def _emit_insn_x64(
         return lines, True
 
     if mn == "call":
-        lines.append(f"    x64_push64(c, 0x{next_va:x}ull);")
         if ops[0].type == X.X86_OP_IMM:
+            lines.append(f"    x64_push64(c, 0x{next_va:x}ull);")
             tgt = ops[0].imm & 0xFFFFFFFFFFFFFFFF
             lines.append(f"    {_jump_to64(tgt, leaders, dispatch_fn)}")
         else:
             src_e, _ = _op_read64(ins, ops[0], force_bits=64)
-            lines.append(f"    c->rip = (uint64_t)({src_e}); JANUS_MUSTTAIL return {dispatch_fn}(c);")
+            lines.append(f"    {{ uint64_t _tgt = (uint64_t)({src_e}); x64_push64(c, 0x{next_va:x}ull); c->rip = _tgt; JANUS_MUSTTAIL return {dispatch_fn}(c); }}")
         return lines, True
 
     # ------------------------------------------------------------------
