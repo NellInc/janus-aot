@@ -1853,6 +1853,27 @@ def _load_elf(raw: bytes, name: str, source_path: str, sha: str) -> LoadedDriver
         end_i = shstr.find(b"\x00", ni)
         return shstr[ni : (end_i if end_i != -1 else len(shstr))].decode("latin-1", errors="replace")
 
+    # Parse PT_LOAD program headers for linked ET_EXEC / ET_DYN binaries (supports stripped ELFs & AT_PHDR)
+    pt_loads: List[Dict[str, int]] = []
+    if e_type in (2, 3) and _phnum > 0 and _phnum <= 256:
+        min_phent = 56 if is64 else 32
+        if _phesz >= min_phent and _phoff + _phnum * _phesz <= len(raw):
+            for pi in range(_phnum):
+                poff = _phoff + pi * _phesz
+                if is64:
+                    p_type, p_flags, p_off, p_vaddr, _p_paddr, p_filesz, p_memsz, _p_align = struct.unpack_from(
+                        f"{endian}IIQQQQQQ", raw, poff
+                    )
+                else:
+                    p_type, p_off, p_vaddr, _p_paddr, p_filesz, p_memsz, p_flags, _p_align = struct.unpack_from(
+                        f"{endian}IIIIIIII", raw, poff
+                    )
+                if p_type == 1 and p_memsz > 0:  # PT_LOAD
+                    pt_loads.append({
+                        "flags": p_flags, "offset": p_off, "vaddr": p_vaddr,
+                        "filesz": p_filesz, "memsz": p_memsz,
+                    })
+
     image_base = 0x00001000 if (not is64 and arch in ("avr", "msp430") and e_type == 1) else (0x0000000100000000 if is64 else 0x00100000)
     sec_va: Dict[int, int] = {}
     sections: List[SectionInfo] = []
@@ -1868,7 +1889,21 @@ def _load_elf(raw: bytes, name: str, source_path: str, sha: str) -> LoadedDriver
             cursor = va + ((sh["size"] + 0xFFF) & ~0xFFF)
     else:
         alloc = [(i, sh) for i, sh in enumerate(shdrs) if (sh["flags"] & 0x2) and sh["size"] > 0]
-        if alloc:
+        if pt_loads:
+            min_a = min(p["vaddr"] for p in pt_loads)
+            max_a = max(p["vaddr"] + p["memsz"] for p in pt_loads)
+            if alloc:
+                min_a = min(min_a, min(sh["addr"] for _, sh in alloc))
+                max_a = max(max_a, max(sh["addr"] + sh["size"] for _, sh in alloc))
+            if e_type == 3 and not is64 and arch == "x86_32" and min_a < 0x00010000:
+                pie_bias = 0x00100000
+                if e_entry:
+                    e_entry += pie_bias
+            image_base = (min_a & ~0xFFF) + pie_bias
+            for i, sh in alloc:
+                sec_va[i] = sh["addr"] + pie_bias
+            cursor = max_a + pie_bias
+        elif alloc:
             min_a = min(sh["addr"] for _, sh in alloc)
             if e_type == 3 and not is64 and arch == "x86_32" and min_a < 0x00010000:
                 pie_bias = 0x00100000
@@ -1883,6 +1918,12 @@ def _load_elf(raw: bytes, name: str, source_path: str, sha: str) -> LoadedDriver
     if img_len > _MAX_IMAGE_ALLOC_BYTES:
         raise ValueError(f"ELF image span {img_len} exceeds safe cap ({_MAX_IMAGE_ALLOC_BYTES} B) in {name}")
     img = bytearray(img_len)
+    # Map PT_LOAD segments first (preserves ELF headers at p_offset=0 & zero-fills .bss up to p_memsz)
+    for pl in pt_loads:
+        if pl["filesz"] > 0 and pl["offset"] + pl["filesz"] <= len(raw):
+            dst = (pl["vaddr"] + pie_bias) - image_base
+            if 0 <= dst and dst + pl["filesz"] <= len(img):
+                img[dst : dst + pl["filesz"]] = raw[pl["offset"] : pl["offset"] + pl["filesz"]]
     for i, va in sec_va.items():
         sh = shdrs[i]
         sn = _shname(sh["name_i"])
@@ -1895,6 +1936,17 @@ def _load_elf(raw: bytes, name: str, source_path: str, sha: str) -> LoadedDriver
             dst = va - image_base
             img[dst : dst + sh["size"]] = raw[sh["offset"] : sh["offset"] + sh["size"]]
         sections.append(SectionInfo(name=sn, vaddr=va, vsize=sh["size"], raw_size=0 if sh["type"] == 8 else sh["size"], characteristics=ch))
+    if not sections and pt_loads:
+        # Stripped ELF with e_shnum == 0: expose PT_LOAD segments as sections
+        for pi, pl in enumerate(pt_loads):
+            ch = 0
+            if pl["flags"] & 0x4:
+                ch |= IMAGE_SCN_MEM_READ
+            if pl["flags"] & 0x2:
+                ch |= IMAGE_SCN_MEM_WRITE
+            if pl["flags"] & 0x1:
+                ch |= IMAGE_SCN_MEM_EXECUTE
+            sections.append(SectionInfo(name=f"PT_LOAD_{pi}", vaddr=pl["vaddr"] + pie_bias, vsize=pl["memsz"], raw_size=pl["filesz"], characteristics=ch))
 
     # Parse SHT_SYMTAB & SHT_DYNSYM -> exports + synthetic imports for SHN_UNDEF
     exports: Dict[str, int] = {}

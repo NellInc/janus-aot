@@ -23,9 +23,12 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
-import capstone
+try:
+    import capstone
+except ImportError:  # pragma: no cover - pure-Python / Pyodide browser mode
+    capstone = None  # type: ignore[assignment]
 
 from .formats import LoadedDriver
 from .lift_x86 import LiftResult, UnsupportedInstructionError
@@ -55,14 +58,17 @@ def _c_escape(s: str) -> str:
     return s.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def _make_cs_ppc_be() -> capstone.Cs:
+def _make_cs_ppc_be() -> Any:
+    if capstone is None:
+        return None
     return capstone.Cs(capstone.CS_ARCH_PPC, capstone.CS_MODE_32 | capstone.CS_MODE_BIG_ENDIAN)
 
 
-def _disasm_word(md: capstone.Cs, va: int, word: int, fallback: str) -> str:
-    raw = struct.pack(">I", word)
-    for ins in md.disasm(raw, va, count=1):
-        return f"{ins.mnemonic} {ins.op_str}".strip()
+def _disasm_word(md: Any, va: int, word: int, fallback: str) -> str:
+    if md is not None:
+        raw = struct.pack(">I", word)
+        for ins in md.disasm(raw, va, count=1):
+            return f"{ins.mnemonic} {ins.op_str}".strip()
     return fallback
 
 
@@ -156,6 +162,21 @@ def _discover_cfg(
     for rva in sorted(drv.reloc_targets):
         if _is_valid_code_va(drv, rva):
             seeds.append(rva)
+        elif drv.fmt == "ELF32" and (rva & 3) == 0 and drv.va_in_image(rva):
+            # GCC PowerPC32 PIC switch tables in .rodata: int32_t offsets relative to table_base
+            cand_tgts: List[int] = []
+            for ti in range(256):
+                eva = (rva + ti * 4) & 0xFFFFFFFF
+                if not (drv.va_in_image(eva) and drv.va_in_image(eva + 3)):
+                    break
+                off = _sext(_read_be32(drv, eva), 32)
+                tgt = (rva + off) & 0xFFFFFFFF
+                if off != 0 and abs(off) < 0x100000 and _is_valid_code_va(drv, tgt):
+                    cand_tgts.append(tgt)
+                else:
+                    break
+            if len(cand_tgts) >= 3:
+                seeds.extend(cand_tgts)
     if extra_roots:
         for xva in extra_roots:
             if _is_valid_code_va(drv, xva):
@@ -191,6 +212,12 @@ def _discover_cfg(
                 _enqueue(tgt)
                 if lk:
                     _enqueue(next_va)
+                elif drv.fmt == "ELF32":
+                    skip = next_va
+                    while _is_valid_code_va(drv, skip) and _read_be32(drv, skip) == 0x60000000:
+                        skip = (skip + 4) & 0xFFFFFFFF
+                    if _is_valid_code_va(drv, skip) and _read_be32(drv, skip) != 0:
+                        _enqueue(skip)
                 break
 
             if op == 16:  # bc / bcl / bca / bcla
@@ -214,6 +241,12 @@ def _discover_cfg(
                     uncond = ((bo & 0x10) != 0) and ((not allow_ctr) or ((bo & 0x04) != 0))
                     if (not uncond) or lk:
                         _enqueue(next_va)
+                    elif drv.fmt == "ELF32":
+                        skip = next_va
+                        while _is_valid_code_va(drv, skip) and _read_be32(drv, skip) == 0x60000000:
+                            skip = (skip + 4) & 0xFFFFFFFF
+                        if _is_valid_code_va(drv, skip) and _read_be32(drv, skip) != 0:
+                            _enqueue(skip)
                     break
 
             if op == 17:  # sc
