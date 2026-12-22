@@ -1,6 +1,13 @@
-# JANUS-AOT Release Notes (v2.0.0)
+# JANUS-AOT Release Notes (v2.1.0)
 
 Clean-room Apache-2.0 universal ahead-of-time (AOT) kernel driver, plugin, firmware, and userland binary lifter, hardener, host-side protocol interposer, and cross-OS recompiler. 100% independent of Apple Rosetta 2 (`JANUS_NO_ROSETTA=1`).
+
+## v2.1.0 Replete Platform Highlights (2026-12-22)
+
+- **Multi-ISA Direct LLVM-IR (`x86_64`, `arm64`+NEON, `riscv64`) & Universal Cross-OS `translate --with-deps`:** Runs a 100k-iteration hardened ARM64 NEON loop in **2.251 ms** median (`benchmarks/v21_llvm_ir_multi_isa_receipt.json`), compiles ARM64 (`6,237 B`) and RV64 (`6,247 B`, 5/5 traps) Linux ELFs directly to zero-import WASM, and adds Linux ARM64/RV64/x86-32 + `--with-deps` multi-DSO closure translation.
+- **14-ISA CBMC 6.11.0 Formal Proofs & Deep External Unicorn Oracles:** Proves **6,012/6,012** `--harden` + UB properties across all **14 Tier-1 ISAs** + unsigned-overflow guard with **5/5** mutants refuted (`benchmarks/cbmc_harden_proof_receipt.json`), paired with deep Unicorn oracles across BE memory/loops (7/7), 128-bit NEON (6/6), and 3-ISA LLVM-IR (3/3) (`benchmarks/v21_diff_oracle_deep_receipt.json`).
+- **Structured Decompiler, Semantic Diff, Security Auditor (SARIF/SPDX/CycloneDX/SLSA) & Live `JNST v2` Capsule Handoff:** `janus-aot decompile` (structured C/DOT/Mermaid + `.rodata` strings), `janus-aot diff`, `janus-aot audit`, and live Native ARM64 -> `568 B` `JNST v2` -> Zero-Import WASM bit-exact handoff (`benchmarks/v21_capsule_handoff_receipt.json`).
+- **GDB RSP / VS Code DAP Debugger, JSON-RPC 2.0 MCP Server, Multi-Language SDKs & 10-Surface LibFuzzer:** `janus-aot debug` (safe AST breakpoints, watchpoints, reverse-stepping), `janus-aot mcp-server`, PEP 561 `janus_aot.api`, ASan/UBSan C SDK, zero-dep Rust `janus-aot-rs`, `@nellinc/janus-aot-web@2.1.0`, **10-surface** 60s LibFuzzer (**446** peak edges, **52** seeds, `0` findings), PPC AltiVec/x86-32 SSE2 SIMD128 + Direct-WASM 5/5 fault injection & SourceMap v3 (`benchmarks/v21_simd128_extended_receipt.json`), and 39-module browser workbench.
 
 ## v2.0.0 Headline Release Highlights (2026-12-21)
 
@@ -10,7 +17,7 @@ Clean-room Apache-2.0 universal ahead-of-time (AOT) kernel driver, plugin, firmw
 - **14-ISA External Oracle + 4-Rounding-Mode IEEE-754 FP:** **156,120 randomized instructions** across all 14 Tier-1 ISAs (Unicorn QEMU-TCG, `qemu-system-sh4`, `open-simh`, `py65`, `z80` C++, independent C11 Pi32v2) + 4 IEEE-754 rounding modes with `0` mismatches and 14/14 + FP mutations caught (`benchmarks/diff_oracle_external_14isa_receipt.json`).
 - **6-ISA CBMC Formal Proofs & 60s 6-Surface C LibFuzzer:** **2,624/2,624** formally proved CBMC 6.11.0 `--harden` + UB properties across 6 ISAs (`5/5` mutants refuted) and **358,596** ASan/UBSan LibFuzzer executions across 6 C runtime surfaces with 32 persistent corpus seeds (`0` findings).
 - **Real C++ `.so` Cross-DSO EH/COPY/TLS, Multi-Threaded TSan + Chromium COOP/COEP & Upstream WASI P2:** Unmodified `clang++` cross-DSO exception unwind, 4-thread TSan (`0` races) + Chromium SharedArrayBuffer Web Workers, and live `wasmtime` / Rust / `jco` JS WASI Preview 2 components (`xxHash`, `zlib`, `liblua-5.4.so.0`).
-- **Sub-30 MB Live Showcase (`janusrecomp.org`), `< 250 KB` Eager JS & Interactive Step-Debugger:** 140 live demos / 142 zero-import `.wasm` modules (`137/140 = 97.9%` upstream) trimmed `-36.1%` from `46.81 MB` to **`29.92 MB` decimal (`28.54 MiB`)** with zero Binaryen `-tnh`; eager startup JS cut to **`208.17 KB` raw (`65.12 KB` gzip)**; interactive SourceMap v3 Step-Debugger (`#drop-view-dbg`), `libsodium` + `xxHash` WASM, multi-file TCC compilation, local `@nellinc/janus-aot-web@2.0.0` Chromium verification, and local macOS Developer ID Hardened Runtime codesign (`benchmarks/macos_codesign_local_receipt.json`).
+- **Sub-30 MB Live Showcase (`janusrecomp.org`), `< 250 KB` Eager JS & Interactive Step-Debugger:** 140 live demos / 142 zero-import `.wasm` modules (`137/140 = 97.9%` upstream) trimmed `-36.4%` from `46.81 MB` to **`29.75 MB` decimal (`28.37 MiB`)** with zero Binaryen `-tnh`; eager startup JS cut to **`208.17 KB` raw (`65.12 KB` gzip)**; interactive SourceMap v3 Step-Debugger (`#drop-view-dbg`), `libsodium` + `xxHash` WASM, multi-file TCC compilation, local `@nellinc/janus-aot-web@2.0.0` Chromium verification, and local macOS Developer ID Hardened Runtime codesign (`benchmarks/macos_codesign_local_receipt.json`).
 
 ## Headline Capabilities
 
